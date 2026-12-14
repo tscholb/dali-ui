@@ -1,0 +1,8 @@
+# Keep local measurements and custom resource folders out of commits.
+*.csv
+tv-home-ab.*/
+*.local/
+/res/*
+!/res/catalog.tsv
+!/res/media/
+!/res/ui/
