@@ -7,7 +7,8 @@ IF(NOT COMMAND DALI_ADD_SAMPLE)
   INCLUDE("${CMAKE_CURRENT_LIST_DIR}/../common.cmake")
 ENDIF()
 
-DALI_ADD_SAMPLE(tv-home.example tv-home-example.cpp home-model.cpp audit.cpp)
+SET(TV_HOME_SOURCES home-model.cpp home-hub.cpp home-search.cpp home-scene.cpp hub-scene.cpp panel-scene.cpp)
+DALI_ADD_SAMPLE(tv-home.example tv-home-example.cpp ${TV_HOME_SOURCES} audit.cpp)
 
 # Reuse the foundation test doubles only when explicitly requested.
 OPTION(TV_HOME_BUILD_MOCK "Run tv-home with the foundation test window on Linux" OFF)
@@ -21,7 +22,7 @@ IF(TV_HOME_BUILD_MOCK)
     STRING(REGEX MATCH "dali-test-suite-utils/[^ )]+[.]cpp" UNIT "${LINE}")
     LIST(APPEND MOCK_SOURCES "${TS}/${UNIT}")
   ENDFOREACH()
-  ADD_EXECUTABLE(tv-home-mock tests/smoke.cpp home-model.cpp ${MOCK_SOURCES})
+  ADD_EXECUTABLE(tv-home-mock tests/smoke.cpp ${TV_HOME_SOURCES} ${MOCK_SOURCES})
   # Match the foundation tests. ui-adaptor.cpp needs an out-of-line copy
   # of a helper defined inline in ui-window.cpp.
   TARGET_COMPILE_OPTIONS(tv-home-mock PRIVATE -O0)

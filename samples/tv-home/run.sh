@@ -14,8 +14,11 @@ From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-home/run.sh --test                   Model checks without a display
   ./samples/tv-home/run.sh --audit decode.csv       Decode the active catalog
   ./samples/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
+  ./samples/tv-home/run.sh --scene live.tsv Up Up Right Right Return
 Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
-        B tour   Home reset   Q quit
+        Up twice for tabs   P preload   B tour   Home reset   Q quit   F1 guide
+        F2 opens device options, jumps to search results or toggles the art slideshow
+        During search, letters enter text. Home returns to the first card.
 HELP
   exit 0
 fi

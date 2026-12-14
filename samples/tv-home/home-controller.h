@@ -31,7 +31,8 @@ struct Node
 };
 inline bool SameVisual(const Element& a, const Element& b)
 {
-  return a.kind == b.kind && (a.kind == Kind::Label || a.content == b.content) && a.color == b.color && a.alpha == b.alpha && a.font == b.font && a.bold == b.bold && a.center == b.center && a.radius == b.radius && a.desiredW == b.desiredW && a.desiredH == b.desiredH;
+  if(a.kind == Kind::Gradient && (a.fade.horizontal != b.fade.horizontal || a.fade.start != b.fade.start || a.fade.end != b.fade.end || a.fade.from != b.fade.from || a.fade.to != b.fade.to)) return false;
+  return a.kind == b.kind && (a.kind == Kind::Label || a.content == b.content) && a.color == b.color && a.alpha == b.alpha && a.font == b.font && a.bold == b.bold && a.center == b.center && a.radius == b.radius && a.squareness == b.squareness && a.desiredW == b.desiredW && a.desiredH == b.desiredH;
 }
 class HomeController : public ConnectionTracker
 {
@@ -60,12 +61,14 @@ public:
     window.SetBackgroundColor(Vector4(0, 0, 0, 1));
     window.KeyEventSignal().Connect(this, &HomeController::Key);
     window.ResizedSignal().Connect(this, &HomeController::Resize);
+    hold = Timer::New(600);
+    hold.TickSignal().Connect(this, &HomeController::HoldInput);
     if(app)
     {
       if(const char* config = std::getenv("TV_HOME_MODES"))
       {
         for(char mode : std::string(config))
-          if(mode == 'g' || mode == 'c' || mode == 'd' || mode == 'm') model.key(std::string(1, mode));
+          if(mode == 'g' || mode == 'c' || mode == 'd' || mode == 'm' || mode == 'p') model.key(std::string(1, mode));
       }
       if(const char* log = std::getenv("TV_HOME_CSV"))
       {
@@ -116,7 +119,16 @@ private:
           image.SetDesiredWidth(e.desiredW);
           image.SetDesiredHeight(e.desiredH);
         }
-        image.SetResourceUrl((model.lib.root + e.content).c_str());
+        if(e.color != 0xffffff) image.SetImageColor(ColorFor(e.color));
+        if(e.id >= 0)
+        {
+          const auto& role = model.lib.get(e.id).role;
+          if(role == "photo")
+            image.SetFittingMode(Ui::Image::FittingMode::OVER_FIT_KEEP_ASPECT_RATIO);
+          else if(role != "gradient" && role != "soft")
+            image.SetFittingMode(Ui::Image::FittingMode::FIT_KEEP_ASPECT_RATIO);
+        }
+        image.SetResourceUrl(model.lib.imagePath(e.content).c_str());
         // Prepare the visual before layout. Creating it during OnMeasure can
         // invalidate an already running layout pass when the resource is cached.
         (void)image.GetNaturalSize();
@@ -125,12 +137,12 @@ private:
       }
       case Kind::Gradient:
       {
-        auto&            a          = model.lib.get(e.id);
-        bool             horizontal = a.axis == "x";
+        const auto&      a          = e.fade;
+        bool             horizontal = a.horizontal;
         Gradient::Linear gradient(horizontal ? Vector2(-.5f, 0) : Vector2(0, -.5f), horizontal ? Vector2(.5f, 0) : Vector2(0, .5f));
         gradient.SetUnits(Gradient::Units::OBJECT_BOUNDING_BOX);
         gradient.SetSpreadMethod(Gradient::SpreadMethod::PAD);
-        gradient.SetStopNodes({Gradient::StopNode(a.start, ColorFor(0x0b0f17, horizontal ? 1 : 0)), Gradient::StopNode(a.end, ColorFor(0x0b0f17, horizontal ? 0 : 1))});
+        gradient.SetStopNodes({Gradient::StopNode(a.start, ColorFor(e.color, a.from)), Gradient::StopNode(a.end, ColorFor(e.color, a.to))});
         view = View::New();
         view.SetBackgroundGradient(gradient);
         break;
@@ -139,20 +151,58 @@ private:
     view.SetParentOrigin(ParentOrigin::TOP_LEFT);
     view.SetPivot(Pivot::TOP_LEFT);
     if(e.radius > 0) view.SetCornerRadius(e.radius * scale);
+    if(e.squareness > 0) view.SetCornerSquareness(e.squareness);
     return view;
+  }
+  void ReleaseBanner()
+  {
+    if(outgoing)
+    {
+      outgoing.Unparent();
+      outgoing.Reset();
+    }
+  }
+  void FinishFade(Animation animation)
+  {
+    if(animation != crossfade) return;
+    crossfade.Reset();
+    ReleaseBanner();
+  }
+  void BannerReady(View view)
+  {
+    auto active = nodes.find("banner");
+    if(!outgoing || crossfade || active == nodes.end() || active->second.view != view) return;
+    if(ImageView::DownCast(view).GetLoadingStatus() != Ui::Visual::ResourceStatus::READY)
+    {
+      view.SetProperty(Actor::Property::OPACITY, 1.f);
+      ReleaseBanner();
+      return;
+    }
+    crossfade = Animation::New(.22f);
+    crossfade.AnimateTo(Property(view, Actor::Property::OPACITY), 1.f, AlphaFunction::EASE_OUT);
+    crossfade.FinishedSignal().Connect(this, &HomeController::FinishFade);
+    crossfade.Play();
   }
   void Render()
   {
     auto size = window.GetPositionSize();
     if(size.width < 1 || size.height < 1) return;
-    const float nextScale          = std::min(size.width / 1920.f, size.height / 1080.f);
-    const bool  resized            = nextScale != scale;
+    const float nextScale = std::min(size.width / 1920.f, size.height / 1080.f);
+    const bool  resized   = nextScale != scale;
+    if(resized && outgoing)
+    {
+      if(crossfade) crossfade.Clear();
+      crossfade.Reset();
+      nodes.at("banner").view.SetProperty(Actor::Property::OPACITY, 1.f);
+      ReleaseBanner();
+    }
     scale                          = nextScale;
     auto                        ox = (size.width - 1920 * scale) / 2, oy = (size.height - 1080 * scale) / 2;
     std::map<std::string, Node> next;
     auto                        scene = model.scene(last, scale);
     std::vector<std::string>    order;
-    bool                        changed = false;
+    bool                        changed       = false;
+    bool                        waitForBanner = false;
     for(auto& e : scene)
     {
       auto it = nodes.find(e.key);
@@ -175,6 +225,34 @@ private:
       {
         v      = Create(e);
         attach = changed = true;
+        if(e.key == "banner" && it != nodes.end())
+        {
+          // Keep at most one ready photo while the latest request is loading.
+          // A size experiment must release the original immediately.
+          if(crossfade) crossfade.Clear();
+          crossfade.Reset();
+          if(resized || it->second.spec.id == e.id)
+            ReleaseBanner();
+          else if(ImageView::DownCast(it->second.view).GetLoadingStatus() == Ui::Visual::ResourceStatus::READY)
+          {
+            ReleaseBanner();
+            outgoing = it->second.view;
+            outgoing.SetProperty(Actor::Property::OPACITY, 1.f);
+            nodes.erase(it);
+          }
+          if(outgoing)
+          {
+            waitForBanner = true;
+            v.SetProperty(Actor::Property::OPACITY, 0.f);
+          }
+        }
+        if(!resized && (e.key == "tabFocus" || (e.key.size() >= 4 && e.key.compare(e.key.size() - 4, 4, "Ring") == 0)))
+        {
+          v.SetProperty(Actor::Property::OPACITY, .45f);
+          auto highlight = Animation::New(.13f);
+          highlight.AnimateTo(Property(v, Actor::Property::OPACITY), 1.f, AlphaFunction::EASE_OUT);
+          highlight.Play();
+        }
       }
       v.SetRequestedWidth(e.w * scale);
       v.SetRequestedHeight(e.h * scale);
@@ -185,6 +263,12 @@ private:
       order.push_back(e.key);
       next.emplace(e.key, Node{e, v});
     }
+    if(!next.count("banner") && outgoing)
+    {
+      if(crossfade) crossfade.Clear();
+      crossfade.Reset();
+      ReleaseBanner();
+    }
     for(auto& [name, n] : nodes) n.view.Unparent();
     nodes.swap(next);
     previousX = ox;
@@ -192,26 +276,70 @@ private:
     // Keep matching ImageView handles alive across focus changes instead of reloading the page.
     if(changed || order != drawOrder)
     {
-      for(auto& key : order) nodes.at(key).view.RaiseToTop();
+      for(auto& key : order)
+      {
+        if(key == "banner" && outgoing) outgoing.RaiseToTop();
+        nodes.at(key).view.RaiseToTop();
+      }
       drawOrder = std::move(order);
+    }
+    if(waitForBanner)
+    {
+      auto banner = ImageView::DownCast(nodes.at("banner").view);
+      if(banner.GetLoadingStatus() == Ui::Visual::ResourceStatus::PREPARING)
+        banner.ResourceReadySignal().Connect(this, &HomeController::BannerReady);
+      else
+        BannerReady(banner);
     }
   }
   void Resize(Window, Window::WindowSize)
   {
     Render();
   }
+  bool HoldInput()
+  {
+    if(holding && model.inputTiles()) Dispatch("Menu");
+    holding = false;
+    return false;
+  }
   void Key(Window, KeyEvent ev)
   {
-    if(ev.GetState() != KeyEvent::DOWN) return;
     std::string key = ev.GetKeyName().CStr();
-    if(IsKey(ev, DALI_KEY_ESCAPE) || IsKey(ev, DALI_KEY_BACK)) key = "Escape";
-    if(key.size() == 1 && key[0] >= 'A' && key[0] <= 'Z') key[0] += 'a' - 'A';
-    if(key == "q")
+    // Only source tiles have a long-press action. Defer their short press to key-up.
+    const bool select = key == "Return" || key == "KP_Enter" || key == "space";
+    if(select && ev.GetState() == KeyEvent::UP)
     {
-      app.Quit();
+      if(holding && model.inputTiles()) Dispatch(key);
+      hold.Stop();
+      holding = selectDown = false;
       return;
     }
-    if(key == "b")
+    if(ev.GetState() != KeyEvent::DOWN) return;
+    if(select && selectDown) return;
+    if(select && model.inputTiles())
+    {
+      holding = selectDown = true;
+      hold.Start();
+      return;
+    }
+    if(holding)
+    {
+      holding = false;
+      hold.Stop();
+    }
+    if(IsKey(ev, DALI_KEY_ESCAPE) || IsKey(ev, DALI_KEY_BACK)) key = "Escape";
+    if(key.size() == 1 && key[0] >= 'A' && key[0] <= 'Z') key[0] += 'a' - 'A';
+    if(model.enteringText())
+    {
+      Dispatch(key);
+      return;
+    }
+    if(!model.help && key == "q")
+    {
+      if(app) app.Quit();
+      return;
+    }
+    if(!model.help && key == "b")
     {
       running   = !running;
       cursor    = 0;
@@ -228,19 +356,23 @@ private:
   }
 
 public:
+  bool IsTransitioning() const
+  {
+    return bool(outgoing);
+  }
   Stats Probe()
   {
     Stats out;
     out.rssMiB = rssMiB();
     std::unordered_set<const void*> unique;
-    for(auto& [key, n] : nodes)
+    auto                            count = [&](View view, Kind kind)
     {
-      if(n.spec.kind != Kind::Image && n.spec.kind != Kind::Gradient) continue;
+      if(kind != Kind::Image && kind != Kind::Gradient) return;
       ++out.total;
       bool bound = false;
-      for(uint32_t j = 0; j < n.view.GetRendererCount(); ++j)
+      for(uint32_t j = 0; j < view.GetRendererCount(); ++j)
       {
-        auto renderer = n.view.GetRendererAt(j);
+        auto renderer = view.GetRendererAt(j);
         if(!renderer) continue;
         auto textures = renderer.GetTextures();
         if(!textures) continue;
@@ -256,8 +388,10 @@ public:
           }
         }
       }
-      if(bound && (n.spec.kind == Kind::Gradient || ImageView::DownCast(n.view).GetLoadingStatus() == Ui::Visual::ResourceStatus::READY)) ++out.ready;
-    }
+      if(bound && (kind == Kind::Gradient || ImageView::DownCast(view).GetLoadingStatus() == Ui::Visual::ResourceStatus::READY)) ++out.ready;
+    };
+    for(auto& [key, n] : nodes) count(n.view, n.spec.kind);
+    if(outgoing) count(outgoing, Kind::Image);
     out.pending = out.total - out.ready;
     return out;
   }
@@ -265,8 +399,19 @@ public:
 private:
   bool Tick()
   {
+    // Keep the tour cursor and skip samples while the guide is on screen.
+    if(model.help) return true;
+    if(!model.slideshow)
+      slideTicks = 0;
+    else if(++slideTicks >= 17)
+    {
+      slideTicks = 0;
+      if(model.advanceSlide()) Render();
+    }
     last = Probe();
-    if(csv.is_open()) csv << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count() << ',' << cursor << ',' << model.state() << ',' << (model.gradients ? "linear" : "raster") << ',' << (model.all ? "all" : "visible") << ',' << (model.fit ? "fit" : "original") << ',' << last.ready << ',' << last.total << ',' << last.textures << ',' << last.pixelMiB << ',' << last.rssMiB << std::endl;
+    if(csv.is_open()) csv << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count() << ',' << cursor << ',' << model.state() << ',' << (model.gradients ? "linear" : "raster") << ',' << (model.all ? "all" : model.preload ? "preload"
+                                                                                                                                                                                                                                                         : "visible")
+                          << ',' << (model.fit ? "fit" : "original") << ',' << last.ready << ',' << last.total << ',' << last.textures << ',' << last.pixelMiB << ',' << last.rssMiB << std::endl;
     if(running && ++delay >= 4)
     {
       delay = 0;
@@ -292,6 +437,11 @@ private:
   Model                       model;
   Window                      window;
   Timer                       timer;
+  Timer                       hold;
+  int                         slideTicks = 0;
+  bool                        holding = false, selectDown = false;
+  View                        outgoing;
+  Animation                   crossfade;
   std::ofstream               csv;
   Clock::time_point           start;
   Stats                       last;
