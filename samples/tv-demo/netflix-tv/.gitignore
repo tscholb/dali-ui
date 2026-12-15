@@ -1,0 +1,15 @@
+# Local workloads and machine-specific outputs stay out of the source tree.
+/.cache/
+/bin/
+/private-media/
+/samples/
+__pycache__/
+*.pyc
+*.har
+*.csv
+*.tsv
+*.webp
+*.mp4
+*.rpm
+*.tar.gz
+*.sha256

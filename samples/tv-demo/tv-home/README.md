@@ -28,25 +28,25 @@ Ubuntu용 DALi UI C++ 샘플입니다. 가상 스트리밍 서비스 NOVA의 홈
 Ubuntu에서 C++17, CMake, pkg-config, 한글 글꼴과 호환되는 DALi 3 core, adaptor, ui-foundation, ui-components가 필요합니다. 기존 DALi 빌드 환경을 사용하세요. `DESKTOP_PREFIX`가 설정되어 있으면 스크립트가 해당 설치 경로 아래의 lib, lib64 및 pkgconfig를 먼저 찾습니다. 여러 버전이 설치되어 있다면 아래 명령으로 실행에 사용할 환경을 확인하세요.
 
 ```bash
-./samples/tv-home/run.sh --help
-./samples/tv-home/run.sh --build --test
+./samples/tv-demo/tv-home/run.sh --help
+./samples/tv-demo/tv-home/run.sh --build --test
 ```
 
 일반 창 실행은 X11 또는 XWayland에 접근할 수 있는 Ubuntu 터미널에서 합니다. 첫 실행과 코드 변경 직후에는 `--build`를 넣습니다. 이후에는 인수 없이 실행해도 됩니다.
 
 ```bash
-./samples/tv-home/run.sh --build
+./samples/tv-demo/tv-home/run.sh --build
 ```
 
-실행 스크립트는 기본 1920×1080 창으로 엽니다. 기본 빌드 디렉터리는 `samples/tv-home/.cache/build`입니다. `TV_HOME_BUILD_DIR`로 경로를, `JOBS`로 병렬 빌드 수를 지정할 수 있습니다. 직접 CMake를 사용할 경우 다음과 같이 실행합니다.
+실행 스크립트는 기본 1920×1080 창으로 엽니다. 기본 빌드 디렉터리는 `samples/tv-demo/tv-home/.cache/build`입니다. `TV_HOME_BUILD_DIR`로 경로를, `JOBS`로 병렬 빌드 수를 지정할 수 있습니다. 직접 CMake를 사용할 경우 다음과 같이 실행합니다.
 
 ```bash
 cmake -S samples -B build/tv-home -DDALI_UI_SAMPLE_LIST=tv-home -DCMAKE_BUILD_TYPE=Release
 cmake --build build/tv-home --target tv-home.example -j4
-./samples/tv-home/run.sh --width 1280 --height 720
+./samples/tv-demo/tv-home/run.sh --width 1280 --height 720
 ```
 
-실행 파일은 `samples/tv-home/bin/tv-home.example`입니다. 스크립트는 리소스 폴더를 지정하고 아래 값을 기본으로 설정합니다. 직접 바이너리를 실행할 때는 같은 값으로 맞춰 주세요.
+실행 파일은 `samples/tv-demo/tv-home/bin/tv-home.example`입니다. 스크립트는 리소스 폴더를 지정하고 아래 값을 기본으로 설정합니다. 직접 바이너리를 실행할 때는 같은 값으로 맞춰 주세요.
 
 ```bash
 export DALI_LOAD_IMAGE_YUV_PLANES=1
@@ -109,8 +109,8 @@ M을 누르고 준비 수가 전체와 같아지면 G를 누릅니다. 배너의
 ## 측정 방법
 
 ```bash
-./samples/tv-home/run.sh --compare
-TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-home/run.sh
+./samples/tv-demo/tv-home/run.sh --compare
+TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-demo/tv-home/run.sh
 ```
 
 첫 명령은 기본 모드와 G 모드에서 같은 키 순서를 각각 새 프로세스로 실행합니다. 실행한 위치에 고유한 `tv-home-ab.*` 폴더와 `raster.csv`, `linear.csv`가 생깁니다. 각 실행은 약 25초입니다. 한 단계에 약 1.2초를 쓰며 300ms마다 기록합니다. `ready == views`인 같은 step의 마지막 기록을 비교하세요. 모든 이미지가 준비되기 전에 다음 단계로 넘어갈 수 있습니다.
@@ -126,14 +126,14 @@ TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-home/run.sh
 ## 디스플레이 없는 검증
 
 ```bash
-./samples/tv-home/run.sh --test
-./samples/tv-home/run.sh --audit decode.csv
-./samples/tv-home/run.sh --scene live.tsv Up Up Right Right Return
-./samples/tv-home/run.sh --scene guide.tsv Up Up Right Right Return Down Return
-./samples/tv-home/run.sh --scene search.tsv Up Up Left Left Left Return p l a y F2
-./samples/tv-home/run.sh --scene quick.tsv Up Up Left
-./samples/tv-home/run.sh --scene picture.tsv Up Up Left Down Right Right Return Down
-./samples/tv-home/run.sh --scene sound.tsv Up Up Left Return Return Down Right Return Down
+./samples/tv-demo/tv-home/run.sh --test
+./samples/tv-demo/tv-home/run.sh --audit decode.csv
+./samples/tv-demo/tv-home/run.sh --scene live.tsv Up Up Right Right Return
+./samples/tv-demo/tv-home/run.sh --scene guide.tsv Up Up Right Right Return Down Return
+./samples/tv-demo/tv-home/run.sh --scene search.tsv Up Up Left Left Left Return p l a y F2
+./samples/tv-demo/tv-home/run.sh --scene quick.tsv Up Up Left
+./samples/tv-demo/tv-home/run.sh --scene picture.tsv Up Up Left Down Right Right Return Down
+./samples/tv-demo/tv-home/run.sh --scene sound.tsv Up Up Left Return Return Down Right Return Down
 ```
 
 `--test`는 탐색과 보관함, 중복 키, 리소스 접근, 그라디언트 교체를 검사합니다. `--audit`는 adaptor devel API인 `LoadImagePlanesFromFile`로 카탈로그의 고유 파일을 한 번씩 읽고 플레인과 버퍼 크기를 출력합니다. 순차 합계는 동시에 상주하는 메모리가 아닙니다. 알파 오차는 원본과 수학식 사이의 오차입니다. 실제 화면의 밴딩이나 색 차이는 실기기에서 확인해야 합니다. `--scene`은 동일한 C++ 모델의 화면 요소와 좌표를 내보냅니다.
@@ -141,7 +141,7 @@ TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-home/run.sh
 아래 테스트는 선택 사항입니다. 동일한 DALi UI 저장소의 `automated-tests/src`를 사용해 UiTestApplication과 애플리케이션의 HomeController를 함께 실행합니다. 앱과 별도로 UI 테스트 환경에 YUV 설정을 주입합니다. 시작 화면의 위치와 크기, 모드 전환 및 탐색 중의 이미지 준비 상태를 검사합니다. GPU 화면 출력 검증에는 일반 창에서 직접 테스트해야 합니다.
 
 ```bash
-./samples/tv-home/run.sh --mock mock.csv
+./samples/tv-demo/tv-home/run.sh --mock mock.csv
 ```
 
 ## 기본 데이터와 외부 리소스
@@ -152,9 +152,9 @@ TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-home/run.sh
 
 ```bash
 export TV_HOME_RES="$HOME/tv-home-data/res"
-./samples/tv-home/run.sh --test
-./samples/tv-home/run.sh --audit "$HOME/tv-home-data/decode.csv"
-./samples/tv-home/run.sh
+./samples/tv-demo/tv-home/run.sh --test
+./samples/tv-demo/tv-home/run.sh --audit "$HOME/tv-home-data/decode.csv"
+./samples/tv-demo/tv-home/run.sh
 unset TV_HOME_RES
 ```
 

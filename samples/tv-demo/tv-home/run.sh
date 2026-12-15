@@ -2,19 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/../.." && pwd)
+repo=$(cd "$here/../../.." && pwd)
 build=${TV_HOME_BUILD_DIR:-"$here/.cache/build"}
 exe="$here/bin/tv-home.example"
 if [[ ${1:-} == --help ]]; then
   cat <<'HELP'
 From the dali-ui repository root, after building the DALi 3 libraries
-  ./samples/tv-home/run.sh --build                  Build and open a 1920x1080 window
-  ./samples/tv-home/run.sh --width 1280 --height 720
-  ./samples/tv-home/run.sh --compare                Run two tours and log CSV files
-  ./samples/tv-home/run.sh --test                   Model checks without a display
-  ./samples/tv-home/run.sh --audit decode.csv       Decode the active catalog
-  ./samples/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
-  ./samples/tv-home/run.sh --scene live.tsv Up Up Right Right Return
+  ./samples/tv-demo/tv-home/run.sh --build                  Build and open a 1920x1080 window
+  ./samples/tv-demo/tv-home/run.sh --width 1280 --height 720
+  ./samples/tv-demo/tv-home/run.sh --compare                Run two tours and log CSV files
+  ./samples/tv-demo/tv-home/run.sh --test                   Model checks without a display
+  ./samples/tv-demo/tv-home/run.sh --audit decode.csv       Decode the active catalog
+  ./samples/tv-demo/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
+  ./samples/tv-demo/tv-home/run.sh --scene live.tsv Up Up Right Right Return
 Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
         Up twice for tabs   P preload   B tour   Home reset   Q quit   F1 guide
         F2 opens device options, jumps to search results or toggles the art slideshow
@@ -40,7 +40,7 @@ rebuild=0
 if [[ ${1:-} == --build ]]; then rebuild=1; shift; fi
 if [[ ${1:-} == --mock ]]; then
   build_sample tv-home-mock ON
-  exec "$build/tv-home/tv-home-mock" "${2:-tv-home-mock.csv}"
+  exec "$build/tv-demo/tv-home/tv-home-mock" "${2:-tv-home-mock.csv}"
 fi
 if [[ ! -x "$exe" || $rebuild == 1 ]]; then
   build_sample tv-home.example OFF

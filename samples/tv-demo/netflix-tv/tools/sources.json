@@ -1,0 +1,331 @@
+[
+  {
+    "id": "81040344",
+    "name": "오징어 게임",
+    "info": "스릴러  ·  2025  ·  시즌 3개  ·  청불",
+    "story": "다시 게임에 뛰어든 기훈. 이번에는 참가자들을 살리고 게임을 끝낼 수 있을까.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABa7scejiI1tSGbbimfR3-wlrdPWzn0eO2S7dHHh0SfMc8_BmqftrzTURzkKVav-KZI78qN0FSwoBhiXPBmmeQEygjbvs2R-H7oVvMXnatIEleVik0a0dyfboZkehsELqTZH92A.webp?r=0a1",
+      "sha256": "41d24f7f5714100b5a5a793546af6fea54f8abcffb2533f444cfe804bc6ac291"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABep22bqSup83H6Ncx9-YaXSav_wVB6pTDkp0fNqX3JYCUOQyE5OghnBSyZNCtKZOpNLVYh3Bw6ok5M0urTuSYEJuPK6UTy6JohqT45G0PfY6J1XImbmUYJyNfg.webp?r=90b",
+      "sha256": "5310f0a36102f0e3233f610f51de62de79b01553dfbf9f77ca15fadc3a209124"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABXyhMxtCVAjcflGUNV39Gjd0z7sI8hIgJwGYikCzjRXbiu1o215sQF9MKnb0HM4Rc_VWr7s-fWffZj-B9W3kd1_U2Tw72WJ9AA.webp?r=a96",
+      "sha256": "334b9b560dd024c71200d629a06529a42f3331b2663e12b4affc232693e4f77b",
+      "size": [
+        328,
+        87
+      ]
+    },
+    "trailer": {
+      "url": "https://static1.asianwiki.com/trailers/spiegler70130/2025/A1/Squid_Game-Season_3-trailer.mp4",
+      "sha256": "46a4502a4e281f827ea73ec4ce9c8163c08a562278b9b0d3eefb4036e360ba71"
+    },
+    "preview_sha256": "6a92aaf7be51ebf438f623a2371135b760fb850b076b378cb85951adefea28cf"
+  },
+  {
+    "id": "81277950",
+    "name": "에놀라 홈즈",
+    "info": "미스터리  ·  2020  ·  영화  ·  12+",
+    "story": "어머니가 사라진 아침, 에놀라는 단서를 들고 런던으로 향한다. 오빠 셜록보다 한발 앞서서.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABRnCagTmjv8Nhxds-QeN1XhyiRU3Th5vPAep_SCIpWvg4iG5doAU3t32q5qEzCeyaG9xQCnNjaW16ExB1M__ou4AjDA5YxS6K70cJzmgCIKCBTsCtAKgUTNRtnKGtZluVkF0Xw.webp?r=a85",
+      "sha256": "78e40892085310a7d799f36d362352fc4b1864947a451e446d06ecd771db0203"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABbIlu_n4ysatQnhLdXJhcgc5jR4AfLjy18T9CnpFeDPgZOjPyMaL58sSFHKNDZt6mISOvAQtW-prGVq4VbEEW-Df7E_5TyYe8HWqYExY_uk7fVVw8h3nN-TSCg.webp?r=037",
+      "sha256": "984c6981030bd32f860c96fa2c0e94eac46b2f7f00e66aa8e911e99a985a3cac"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABQqxwV4tO4BCBQ6mMGNa0_P1e6TTe8TJfKpA_TZqhqzlXJAfxVWVf-IkiXa-qtbSQ7ZicplQW92bcc0Xb2sLf1czRH5Rpsc3qw.webp?r=50e",
+      "sha256": "7be3f56a1f13ebd10603b2dbe69f44e68bc02f7bd130b53a03b00252188ef91d",
+      "size": [
+        311,
+        87
+      ]
+    },
+    "trailer": {
+      "url": "https://www.imdb.com/video/vi1481096729/",
+      "sha256": "ef6c456d2d6b63ca4cfbe1642371c7dc6da880bf5b067ec4bde36827e2205fdb",
+      "filename": "1434659607842-pgv4ql-1598360296623.mp4"
+    },
+    "preview_sha256": "40500dd0ee4a8b1cc0b03f770a2d3a8f72570493d1317b1bdcad689c63a50ec5"
+  },
+  {
+    "id": "80200575",
+    "name": "아리스 인 보더랜드",
+    "info": "스릴러  ·  2025  ·  시즌 3개  ·  청불",
+    "story": "순식간에 텅 비어 버린 도쿄. 아리스와 두 친구는 낯선 도시에서 생존을 위한 게임을 시작한다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABbIvGPu7ZMiyCFrmrE_9efng63eZpkWCSNEbCknxgKHIOaV8puDoVih4T7oZkme9N17pX94f4cqbotfYPS5mJsRtokIWxKxa4DvLcQkzjGXGamUNvxIzwaTfOyaXXV5jusoRdw.webp?r=4fe",
+      "sha256": "b862337719efe36c5ddf302f59a0d0c4cf61475c12ec570fb62e1c3894769545"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABaXr0hNUvdNHNPSn6VyHO8OAzhaDOVWBHrUkp8EgbAwYZ6X3w81_ikPAf2uUtsqbCqV_bAXmiQE-bcoo1pF0RuqS37KHwYuLAv9Kr4eHiV63lvEArieZv24OqA.webp?r=a7e",
+      "sha256": "7802e5cbc8e1f4c860e8cc3b5e5e782cd2b11eab3f6534f749c60d25ad6c9c70"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABQ75whmoJ3QKl5ALCgIgXFxvKeeBGvqx4oLDwcK43dzaHdP_GUAmSHYVuBi9oiWDvWVrdk7mNBLFZ-rn3yRl1ORf274p3INF-A.webp?r=d69",
+      "sha256": "c590ef345f02addce9115a6281e960cf573fd6e25d92839f4eadacd3b80fe824",
+      "size": [
+        347,
+        46
+      ]
+    },
+    "trailer": {
+      "url": "https://static1.asianwiki.com/trailers/spiegler70130/2025/Z1/Alice_In_Borderland_Season_3-trailer.mp4",
+      "sha256": "2057afd621f36fd9a0ab887bfad6f9d06e7e52ea4031e833371ca70a41464691"
+    },
+    "preview_sha256": "a544abcc00edbb1fa39beded25c77cbab041bd780b371182a8e066ecbb7dd0c7"
+  },
+  {
+    "id": "70270364",
+    "name": "설국열차",
+    "info": "SF 액션  ·  2013  ·  영화  ·  15+",
+    "story": "얼어붙은 지구를 끝없이 달리는 열차. 꼬리칸의 커티스가 닫혀 있던 앞칸의 문을 연다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABQHuzIMwGNBgcaHwpg-25mUIQXxFdcdq82sTaeDEXMlD8WKhoJOR4ECwKZ9U-iZXMFguuMD1NDcnrxej6QzjOicw7cU586fBusDF.webp?r=51a",
+      "sha256": "d435fe71ad5950168b01606fe0f7a8a1cbf16a60ea3313efb1220ff30d535446"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABZeHSau3iRbeNop5V6-QHs60EN4Qz7eCWRUSDROaQ2HBSvKh3pmdtQ6CCVZizhyqtQ5eyRsSsfwvKJAj6DpIScNxq_bG_Kiq45fBx6RPbp2Ll0XVdQF9fL4oHQ.webp?r=2a2",
+      "sha256": "4e7c74489e9b190bc6e75b5a781aea414c40735ac9ec35d189b763c5927ab23e"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABfjSPihLpA9nEoiYuFZvBS15uq2Nd4os_mLKQR6FE3ssdBhw0VOm0R4OXT3RorwvaB9p-GQTV89hSGQmJvsUbbbz8DJ_u7I2Jg.webp?r=74a",
+      "sha256": "b9b8eea4bc5e4680824b5d9ca68799cd6686e036a725ef299b81e52ccc6398db",
+      "size": [
+        346,
+        63
+      ]
+    },
+    "trailer": {
+      "url": "https://static1.asianwiki.com/trailers/spiegler70130/2012/be456/SNOWPIERCER-internationaltrailer.mp4",
+      "sha256": "985e4b90ec4a8a2d2aa1373831f469956a072b97ec085b7044be399e9ec35e57"
+    },
+    "preview_sha256": "1ab74b0880b5565b44fa86a0201d2d4e400791e10558246fe595543465bf4596"
+  },
+  {
+    "id": "81061734",
+    "name": "스위트홈",
+    "info": "호러  ·  2024  ·  시즌 3개  ·  청불",
+    "story": "사람들이 괴물로 변하기 시작했다. 세상과 담을 쌓고 지내던 현수는 이웃들과 함께 아파트를 지키려 한다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABU0q9fBRO-v3_rfPL8TRzwKOwR23t5djuSfqxAEU6t1l4_Ne7G2DwCdethP_O0RJDo5TKJoioRVaifJcPwE7RSJVf733rV-KyoqbMu-WuBcMXlEl-ju_Cen-9V_HvHd-sJUbpg.webp?r=ae0",
+      "sha256": "1fd1b8a17c20f5f284d1aeed9092626297c1e80ae9b8f56b32ff2366497f12c1"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABe7JOMjVmKKz6iXlMpuB-9fz6YRACNXICmPWRxVsVqbPcXxWZBaq7HfDHBUrt2XK8Q93RLiI3WObTi3qqa-Q0VTKvF-NUn6dw5EdoNJm0eO8mDJKnHA08nNqlw.webp?r=afa",
+      "sha256": "00496d45b328af6a4ce5f3179be14efd479d18690d88ee0bc4518c1f0c69be8a"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABfoGYb5EzTFSjv9ZM9N9AjIr5sg2LJ2HEjGIto2Ml_LoOa0zWAbgCOhHd8TweVnjLSo75VEbGcVosdUpKvBx9VAkn-6NXf28Wg.webp?r=0b4",
+      "sha256": "d0e94543741650b373557c04e4e3e1df71844ed1c0960152392d6f0281dbdd60",
+      "size": [
+        344,
+        126
+      ]
+    },
+    "trailer": {
+      "url": "https://static1.asianwiki.com/trailers/spiegler70130/2024/N1/Sweet_Home_3-trailer.mp4",
+      "sha256": "ef1cf6122283017e3cb4ce213d8438337ad4443098fd598790f4e7e7f74c33d4"
+    },
+    "preview_sha256": "f709a7d01c212d9f658c5bafaf51e91dcd58baeb8c0d89c644beec9a80a90924"
+  },
+  {
+    "id": "82699783",
+    "name": "마녀 Part2. The Other One",
+    "info": "액션  ·  2022  ·  영화  ·  15+",
+    "story": "비밀 연구소를 벗어난 소녀가 처음 마주한 바깥세상. 평온한 농장에 낯선 사람들이 찾아온다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABedTt1MZdZKOMKYn8Qvuqcio69p8whqOWjL7e75oMGNlVGfeXW3z1PgmX_nKRvkUNiLoKAvRabyBaYr6IffwLrHp2nbcpOlo_rDS.webp?r=ade",
+      "sha256": "2676c6a73df041bf4c62deb047dafcfe166e46b5263e752d8a2f47d535009547"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABf7JoVkePOL9PPhuaGPxyGj4lZokEIPle-UABsMSJw2WGhdk9EeK-iX11NcAj4XDAlalnPNHVxiVHhEtSGaFjs7EkwyMJTxCNIlUjId_7BsqHZ5iq2KBfmVBQA.webp?r=562",
+      "sha256": "5b373e0e2e097a841f848b84d702c6654d0e5734415671a08c2798fe835cbad5"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABdBDFEC3erj8S5iYTvMAQGKE2u1w4j5LftMO28aZPXPvEKiuG70fplkttraR7n8_xyIGs8BH7HnYaNTGvmwVCeRRRTqkT86xvw.webp?r=f63",
+      "sha256": "8064cc8d3a4430efd719b6dbcd0ee275e866b64d2a8b8a84769a4ccecd710d21",
+      "size": [
+        349,
+        76
+      ]
+    },
+    "trailer": {
+      "url": "https://static1.asianwiki.com/trailers/spiegler70130/2022/aaa1111/The_Witch_Part_2-The_Other_One-trailer.mp4",
+      "sha256": "4d676e1e3d6ce33220601848d4559ec176469b5ab6af423a918df80f779eaf9f"
+    },
+    "preview_sha256": "0e93d1e743c0d2d74e9673426b6bef95fb86b60afa9bb4d78d28afe144509d5c"
+  },
+  {
+    "id": "81439267",
+    "name": "딥: 잠들면 죽는다",
+    "info": "스릴러  ·  2021  ·  영화  ·  청불",
+    "story": "잠들지 않는 조건으로 거액을 받는 실험. 네 명의 의대생은 뒤늦게 그 대가를 깨닫는다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABWawot2P8RG9H2EuBD4a7YKmRYhlD6aG_JyoLdTQOrFc77C-xCWzd2F9fgyCWLuqWzdCeSHuGIlBOjWQRE9eJAHIgMzT8_Pxjz2sMDC-YmhLUKYE2JbJZnnhsLXk6emwPdv5vA.webp?r=373",
+      "sha256": "fb536650269e5fca2fc66e3f4fd255091574583ab600912668eb7edac985524f"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABUkRfTh7Xqd7wTaoA6VgICQM7VGfRAtACBjev_sPR_O3ElxtXGWvFjSyV-O_XlO2XkX0EOKt17ptE29SbVzXa8izrmLlhQ8LxQSjyvrJMSm7MTPsEQA6YUG2QQ.webp?r=b5b",
+      "sha256": "e66aabc78a63663d8da3e294d82d937c8121bee273907b0ce2d62c5cf735a637"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABfi9Tp8XgbJvlHswzwpXDpy2-BaFZhNF9TayVt5EihSBZ_BQRfdnnouq2nnV5LWo6Z9MQWazOKb3GrK6G_ONPR0nzM1WJClESQ.webp?r=4b4",
+      "sha256": "5e9ae1015f3726e0f2e8134ff3bdb68a895911420c97642b0378967ebb3b2a04",
+      "size": [
+        339,
+        46
+      ]
+    },
+    "trailer": {
+      "url": "https://www.imdb.com/video/vi3439509529/",
+      "sha256": "8cb3ca4015c511053cafcac85c52533fa68a4be52986edf3732f81b2124e4cb5",
+      "filename": "1434659607842-pgv4ql-1625803787670.mp4"
+    },
+    "preview_sha256": "68f51842bd5538acecbee161cb9a4e405a0c734d097b15a8101697ed10cfd1ec"
+  },
+  {
+    "id": "81256675",
+    "name": "지옥",
+    "info": "스릴러  ·  2024  ·  시즌 2개  ·  청불",
+    "story": "예고된 시각에 나타나는 정체불명의 존재들. 혼란에 빠진 서울에서 누군가는 현상의 진실을 좇는다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABTN9DRU9lAC97Elsj-hyf0TeldXbs7UT-SDLJJ2Og1ayIclyYSb5g19t1ftXofdSPQQ9g2MvOYUYAUKkhAU99WYJKBeHXkGAlH97BDeSCtYH2YHseugvrSEwww-jCj-_AyzNkQ.webp?r=952",
+      "sha256": "a04316d5e9d00c7b639b34f4dfb6ae2118689f633aefaa30abab7ba2094733e2"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABQpq-48y4hd47Nqh_XLzUbsnPGJ1e7cBgVJ0S5HskoKUBxNuoR4JK9rIG0gDJq2eh1s8sISZzHC5MycaPcg0ZzBUb_2Nh3zTRksbYMiBXKgvn_yRHbCJevCZhw.webp?r=702",
+      "sha256": "3d9a69ae98a92045355a1f00f74b65046bf95023dd98ea37bba397a83c59a19c"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABXJV5QlhA38zOhXItqaF7S4CHSUNTBhDnoDJJCwp0eAKTw8sdWCX9gg3fyhJHZcoSkmffMks64UeVrdc3Wz7yS_3EqFbm4xQJ-c.webp?r=4ed",
+      "sha256": "9cb2760c9a312d1c292f21fd82b14b171bfe05eb2e4e5f03adf8366fe185ae26",
+      "size": [
+        333,
+        212
+      ]
+    },
+    "trailer": {
+      "url": "https://static1.asianwiki.com/trailers/spiegler70130/2024/N1/Hellbound_2-trailer.mp4",
+      "sha256": "c7f7c45cba3705ef6d498c5d5c674c77c81877c1f4934b3d8a93dcf82f5c9a31"
+    },
+    "preview_sha256": "2a77ff8ddb982eb274078f32648247779fe410f199be66e46e7ac059cedc4d78"
+  },
+  {
+    "id": "80074220",
+    "name": "3%",
+    "info": "SF  ·  2020  ·  시즌 4개  ·  청불",
+    "story": "스무 살이 되면 단 한 번 주어지는 기회. 극소수만 들어갈 수 있는 섬을 향해 치열한 선발 과정이 시작된다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABV7PaoILDuEZUxeHFPDl73otT11NfiruNiu1SCV7_CACbmiOQmVMwNNFF583XdBxIn5U2WkDHWunvHAEL3trpc7KHBpsTepyaAEHrVJhDqNbIxu5ERCxkzveV0XQQ_SoBYE7gw.webp?r=074",
+      "sha256": "c0b386e33e3042cf4eeca0c6edba0f6b5c100b3d4d3b650f59ed85a769df64b8"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABfaYzsv7pEZhFKf937NVwqVqccDe-jACjEHCGxtAFZEbr9nuL6EaIK5KAWzKjWB_Ac86ABQS98wwPINUNlJEIIevRtykWcMJxrgT6ElfuSaGlIGFxJp5IZqzYQ.webp?r=91e",
+      "sha256": "ef40726dcf32b3bfe0200675d9b6c3292710e1435a5d01020d4449ec4e86e351"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABUN2Khx_DC-Var3iy1fSY5yeyNh_wmAgbnkc6WjeUCX3PkCn-h2UwdAuhO6O6umCUKoB7paHyZlP67HBR_Wu82Qp356HfhynML4.webp?r=056",
+      "sha256": "f9248c8b595f7f283a6bb1ad8cb7c354990588d3e2a843fa9190e1160f057193",
+      "size": [
+        432,
+        212
+      ]
+    },
+    "trailer": {
+      "url": "https://www.imdb.com/video/vi140752921/",
+      "sha256": "57318d5ba4ea20b5b7c48810114afdc12d350bdb99ba36d0da250fef98ce4e1f",
+      "filename": "1434659607842-pgv4ql-1523642680685.mp4"
+    },
+    "preview_sha256": "76fc002712169e1c8a3b719dc20ddd9116fac428a0c35f7863b385a9125d37bd"
+  },
+  {
+    "id": "80134431",
+    "name": "클로버필드 패러독스",
+    "info": "SF  ·  2018  ·  영화  ·  15+",
+    "story": "에너지 위기를 해결하기 위해 우주에서 실험을 감행한 과학자들. 창밖에 보이던 지구가 사라졌다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABc27zfRpUglvQ0jW60qjmuAj_-tVjv91Rda77lZGT3oGjpoeQZTXe1oXSpdF5gWzMZg3WGKvfdxvlyrqJNRol_lcAV8UdOTRL_C2L_LkqSgEXSY6Ia9-OKqr4Dj0PWOka1o34A.webp?r=7dc",
+      "sha256": "823e761b164b966bb102f79486772a03250a16531ebe76e13c459f707c6128e0"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABZHwAy-ifIe60XEyS_kAz6f56Fs9F_9aWqpk5VaYJR5tfc2x0HuL0-xE5drRhkHT8M_DFjZcrLWOcw0oX4ynAZM1jrbZDdBxz1DRtltUFCNzsavqJ-Ci55w3tQ.webp?r=c6e",
+      "sha256": "2bf2d03a4224536cb542510ba0f2ac3ab7c8a58b1b7e03c5cf8f47a96ce72e8c"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABZH9AQhZE40yupdLy_OGFXBHAINuOS0-0N1m-PFJtsq9lvsu79u0fFeUwjpitUpaPxyfrhtzkOqnVOL2q6uvfk65d2zOcly79g.webp?r=af9",
+      "sha256": "1c065aa9ce6f0234752aeaf7744050f3cc00fb46e8e9d7ccac0f44ec73a9b86a",
+      "size": [
+        277,
+        126
+      ]
+    },
+    "trailer": {
+      "url": "https://www.imdb.com/video/vi3973560345/",
+      "sha256": "b3d282a729c44bff25a8ce6e075e5f71b8035648630fcd135dbff628b0836c9a",
+      "filename": "1434659607842-pgv4ql-1517791357941.mp4"
+    },
+    "preview_sha256": "b02278a63a8e81677c9460821765d008007506318b8fbb8da9c53cf071ec9056"
+  },
+  {
+    "id": "81653386",
+    "name": "데블스 플랜",
+    "info": "리얼리티  ·  2026  ·  시즌 3개  ·  12+",
+    "story": "한 공간에서 먹고 자며 펼치는 두뇌 게임. 믿었던 동료가 가장 강력한 경쟁자가 되는 순간이 온다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABRh38msEGsVWKxLnVWITsaBibqGG7YHXvv_YV-Xhh86FXUjIH_vY5KgM-oaD64pd6yN-o-zgf_aI7IY3v8PAKrqc7Q7VFkvgGZ2DssmyzXkVdFLsQYlbhR6-hMikILAPmcHwzQ.webp?r=a27",
+      "sha256": "7b4d31fd700b3f2195ffffafc75774f830a36f0f547d2d7fbdc55f2fa3e8b486"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABewJa2k2RuLdDRqHmWniLEmb-WqK283LQzIUUjenSb1CGn056GZPqsxaiRP03IZ-RoXke8iSDa9r8b59xkLt6KC7lK9QQkSs53DGP4L_HS5ZpXuezeaYc9TuVA.webp?r=7ac",
+      "sha256": "f7942ff1ec3bd95623c8e760037844c46d289f9367497e9619ecea3ebeb007e0"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABWT_u1-m1xkdS2CdgNoJV2V1m7cbDM_klp523SGaVIrlNXgOMoyrOEE_uu-6n_eVknH97VqsD9Xfvu_-gtTHvyUpd2P-X5JYAA.webp?r=3c2",
+      "sha256": "9fc257c11dc3749ac67caf3fc57276064c019c9a6bddd0a4164b55766b79a9ca",
+      "size": [
+        344,
+        87
+      ]
+    },
+    "trailer": {
+      "url": "https://www.imdb.com/video/vi3539978777/",
+      "sha256": "8ad389a92d1ad162a3df9f54c8903194d31cf688010f877b764dcb461aa91e31",
+      "filename": "vi3539978777_480p.mp4"
+    },
+    "preview_sha256": "ad029210854fdf83db415a3dd7df6f700907175f62589fe3f4157fa582a89132"
+  },
+  {
+    "id": "70004548",
+    "name": "배틀 로얄",
+    "info": "액션  ·  2000  ·  영화  ·  청불",
+    "story": "수학여행을 떠난 한 학급이 외딴섬에서 눈을 뜬다. 친구들은 가혹한 규칙 앞에서 각자의 선택을 내려야 한다.",
+    "poster": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/HNFRnomk78VMaptsfvNUgeCgI0o/AAAABQBG9eG5FoQYcVscLukkT9_lskaqTFZ5ceiNDLgVyN0ylI-1xUpZ-vrQcnEn32UvQA9Y_dzosSwmItjUnr_WdHZIZdCdq7Wkw5y6.webp?r=9b4",
+      "sha256": "f4b5bc01447db07421c091192d69e945fb6353029d553442b37a1c06f1a2a5bc"
+    },
+    "wide": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/MgXQGyNr1xbI8tJSYiMWv5kXg5g/AAAABftvPih93IPSIZA0Zev3FHMP8pQzRXCDNu7e-pp3yMu4zPLa8dcP4FOofrs-zrbelQfWqq8yJKlUQ62Aen8Yx2W9ckqTf-4CksOXCO49jojvavLuqCv0107GTg.webp?r=2f9",
+      "sha256": "60b7cf9cb7d6e102a848512f5d2d796de033753c6045b2c97fb5e6181f2d2cd7"
+    },
+    "logo": {
+      "url": "https://occ-0-8123-64.1.nflxso.net/dnm/api/v6/S4oi7EPZbv2UEPaukW54OORa0S8/AAAABdQR4u-uysGE14B6kkMV_aRQFC6w8Y46yekenE1PbggmeDO67BS8u6hmsAtGMq_48no990ocnOremQmdA_HsRprgpbB1bRA8BQ.webp?r=df6",
+      "sha256": "21382860239dd603750dfb266f5177731510fff45bcf49ed4d20f0a248730473",
+      "size": [
+        334,
+        76
+      ]
+    },
+    "trailer": {
+      "url": "https://static1.asianwiki.com/trailers/spiegler70130/2011/07/Battle_Royale-trailer.mp4",
+      "sha256": "565387545ec019908d7abc0d3058ad02cbf61ffc0851e2c52b945e50b97980ee"
+    },
+    "preview_sha256": "e75032d54fbb161f7028d72508aaf63e7bcc1c00ba0cc3b08058adc6da4457db"
+  }
+]

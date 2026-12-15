@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Offline checks for the host downloader. No site access or real media required."""
+import hashlib
+import io
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "download-media.py"
+
+
+class MediaTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cache = self.root / "cache"
+        self.stage = self.root / "stage"
+        self.media = runpy.run_path(str(SCRIPT))["main"].__globals__
+        self.responses = {}
+        for row in self.media["SOURCES"]:
+            for key in self.media["FILES"]:
+                source = row[key]
+                url = source["url"]
+                if "filename" in source:
+                    video_id = url.rstrip("/").split("/")[-1]
+                    mp4 = f"https://imdb-video.media-imdb.com/{video_id}/{source['filename']}"
+                    self.responses[url] = f'<video src="{mp4}?k=1&amp;t=2">'.encode()
+                    url = mp4 + "?k=1&t=2"
+                payload = (row["id"] + key).encode()
+                self.responses[url] = payload
+                source["sha256"] = hashlib.sha256(payload).hexdigest()
+        self.hits = []
+
+        def request(url):
+            self.hits.append(url)
+            return io.BytesIO(self.responses[url])
+
+        self.media["request"] = request
+        self.media["preview"] = lambda src, dest: dest.write_bytes(src.read_bytes() + b"clip")
+        self.generated = 0
+        self.media["generate_art"] = self.generate_art
+
+    def generate_art(self, root, art):
+        self.generated += 1
+        art.mkdir()
+        (art / "art.tsv").write_text("".join(f"{i}\ttest\t300\t80\n" for i in range(12, 204)))
+        for i in range(12, 204):
+            for role in ("poster", "wide", "logo"):
+                name = f"{i}-{role}.webp"
+                data = b"WEBP" + name.encode()
+                (art / name).write_bytes(b"RIFF" + len(data).to_bytes(4, "little") + data)
+
+    def invoke(self, *args):
+        with patch.object(sys, "argv", [str(SCRIPT), "--output", str(self.cache), *map(str, args)]):
+            self.media["main"]()
+
+    def test_cache_and_staging(self):
+        self.invoke("--base-only")
+        self.assertEqual(self.generated, 0)
+        self.assertEqual(len(self.hits), 53)
+        self.hits.clear()
+        (self.cache / "unrelated.mp4").write_bytes(b"not part of the catalog")
+        self.invoke("--base-only", "--check", "--stage", self.stage)
+        self.assertEqual(self.hits, [])
+        sums = (self.stage / "SHA256SUMS").read_text().splitlines()
+        self.assertEqual(len(sums), 61)
+        self.assertEqual(len(list(self.stage.iterdir())), 62)
+        self.assertFalse((self.stage / "unrelated.mp4").exists())
+        for line in sums:
+            digest, name = line.split()
+            self.assertEqual(digest, self.media["digest"](self.stage / name))
+
+    def test_staging_generated_art_only(self):
+        self.invoke()
+        art = self.cache / "samples"
+        self.hits.clear()
+        self.invoke()
+        self.assertEqual(self.generated, 1)
+        (art / "home.har").write_text("not part of the workload")
+        (art / "12-poster.webp").unlink()
+        with self.assertRaisesRegex(ValueError, "Missing sample artwork"):
+            self.invoke("--check", "--stage", self.stage)
+        self.assertFalse(self.stage.exists())
+        self.invoke()
+        self.assertEqual(self.generated, 2)
+        self.assertFalse(self.hits)
+        self.assertTrue((art / "home.har").exists())
+        logo = art / "12-logo.webp"
+        good = logo.read_bytes()
+        logo.write_bytes(good[:-1] + b"?")
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            self.invoke("--check")
+        self.invoke()
+        self.assertEqual(logo.read_bytes(), good)
+        self.invoke("--check", "--stage", self.stage)
+        self.assertEqual(len((self.stage / "SHA256SUMS").read_text().splitlines()), 638)
+        self.assertEqual(len(list((self.stage / "samples").glob("*.webp"))), 576)
+        self.assertFalse((self.stage / "samples/home.har").exists())
+
+    def test_temporary_failure_retries(self):
+        asset = self.media["SOURCES"][0]["poster"]
+        request = self.media["request"]
+        with patch.dict(self.media, request=unittest.mock.Mock(side_effect=[
+                TimeoutError(), request(asset["url"])])), patch("time.sleep") as sleep:
+            self.media["fetch"](asset, self.root / "poster.webp")
+            sleep.assert_called_once_with(1)
+
+    def test_failed_download_and_repair(self):
+        self.invoke()
+        self.hits.clear()
+        row = self.media["SOURCES"][0]
+        path = self.cache / (row["id"] + "-wide.webp")
+        path.write_bytes(b"incomplete")
+        with self.assertRaisesRegex(ValueError, path.name):
+            self.invoke("--check", "--stage", self.stage)
+        self.assertFalse(self.stage.exists())
+        self.assertFalse(self.hits)
+        url = row["wide"]["url"]
+        with patch.dict(self.responses, {url: b"<html>unavailable</html>"}):
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                self.invoke()
+        self.assertEqual(path.read_bytes(), b"incomplete")
+        self.invoke()
+        self.assertEqual(self.hits, [url, url])
+
+    def test_imdb_scope(self):
+        parse = self.media["imdb_mp4"]
+        base = "https://imdb-video.media-imdb.com/vi123/clip.mp4"
+        page = r'{"url":"' + base + r'?k=1\u0026t=2"}'
+        self.assertEqual(parse(page, "vi123", "clip.mp4"), base + "?k=1&t=2")
+        for bad in (page.replace("vi123", "vi321"), page.replace("clip", "other"),
+                    page.replace("media-imdb.com", "example.org")):
+            with self.assertRaises(ValueError):
+                parse(bad, "vi123", "clip.mp4")
+
+    def test_no_git_or_custom_catalog_overwrite(self):
+        self.cache.mkdir()
+        (self.cache / ".git").write_text("gitdir: worktree")
+        with self.assertRaisesRegex(ValueError, "outside Git"):
+            self.invoke()
+        (self.cache / ".git").unlink()
+        (self.cache / "titles.tsv").write_text("user catalog")
+        with self.assertRaisesRegex(ValueError, "preserving custom"):
+            self.invoke()
+        self.assertFalse(self.hits)
+
+
+if __name__ == "__main__":
+    unittest.main()

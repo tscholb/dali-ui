@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns="http://tizen.org/ns/packages" api-version="10.0" package="com.samsung.dali.netflix-tv" version="1.0.0">
+  <profile name="tizen" />
+  <ui-application appid="com.samsung.dali.netflix-tv" exec="/usr/apps/com.samsung.dali.netflix-tv/bin/netflix-tv.example" type="dali-c++app" multiple="false" taskmanage="true" nodisplay="false">
+    <icon>/usr/apps/com.samsung.dali.netflix-tv/res/dali-icon.png</icon>
+    <label>DALi Netflix TV</label>
+  </ui-application>
+</manifest>

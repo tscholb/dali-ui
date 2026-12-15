@@ -27,12 +27,18 @@ ELSE()
       "Semicolon-separated sample directories to build; empty builds all samples")
 ENDIF()
 
+# A TV sample can be selected individually or through its parent group.
+SET(SAMPLE_DIRECTORIES ${DALI_UI_SAMPLE_LIST})
+IF("tv-home" IN_LIST DALI_UI_SAMPLE_LIST OR "netflix-tv" IN_LIST DALI_UI_SAMPLE_LIST)
+  LIST(APPEND SAMPLE_DIRECTORIES tv-demo)
+ENDIF()
+
 # Auto-discover sample subdirectories containing CMakeLists.txt
 FILE(GLOB CHILDREN RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/*)
 FOREACH(CHILD ${CHILDREN})
   IF(IS_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/${CHILD}
      AND EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${CHILD}/CMakeLists.txt)
-    IF(DALI_UI_SAMPLE_LIST AND NOT CHILD IN_LIST DALI_UI_SAMPLE_LIST)
+    IF(SAMPLE_DIRECTORIES AND NOT CHILD IN_LIST SAMPLE_DIRECTORIES)
       CONTINUE()
     ENDIF()
     MESSAGE(STATUS "Adding sample: ${CHILD}")

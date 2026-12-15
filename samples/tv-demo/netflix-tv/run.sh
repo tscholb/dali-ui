@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+build=${NETFLIX_TV_BUILD_DIR:-"$here/.cache/build"}
+exe="$here/bin/netflix-tv.example"
+if [[ ${1:-} == --help ]]; then
+  cat <<'HELP'
+From the dali-ui repository root, after building the DALi 3 libraries
+  ./samples/tv-demo/netflix-tv/run.sh --build       Build and open a 1920x1080 window
+  ./samples/tv-demo/netflix-tv/run.sh --prepare --build --test   Restore all media and verify the app
+  ./samples/tv-demo/netflix-tv/run.sh --test        Check navigation without a display
+  ./samples/tv-demo/netflix-tv/run.sh --mock        Check images and focus in a test window
+  ./samples/tv-demo/netflix-tv/run.sh --image-audit  List attached artwork for each settled position
+  NETFLIX_TV_ART selects generated sample artwork. Use off to compare with shared JPEGs.
+  ./samples/tv-demo/netflix-tv/run.sh --build --tour   Run the remote demo, then stay interactive
+  Press any key to take control. The tour uses a test clip for synthetic titles.
+  Add --sample-video before --build to use the test clip on missing titles.
+  NETFLIX_TV_MEDIA points to a local titles.tsv directory.
+  <ID>.mp4 is a silent preview. <ID>-trailer.mp4 plays with audio when available.
+  NETFLIX_TV_AUDIO=0 starts muted. Trailer audio uses libswresample and PulseAudio.
+  NETFLIX_TV_AUTOPLAY=0 disables both card and detail previews.
+  On details, the controls fade after 3 seconds of trailer playback. Press a key to reveal them.
+Keys    Arrows navigate   Enter opens details   Up/Down selects a detail action
+        Enter plays or resumes   Enter or Space toggles pause   M toggles mute   Esc returns to details
+        After a partial trailer, choose Resume or Start Over on its detail page
+        From Home, Esc then Left opens the search tab with Enter. Left twice selects profiles.
+        Search with arrows + Enter. Tab focuses results. Delete resets filters.
+        Esc goes back or exits from the menu   Home resets navigation   Q quits outside search
+HELP
+  exit 0
+fi
+source "$here/../run-common.sh"
+if [[ ${1:-} == --prepare ]]; then
+  shift
+  NETFLIX_TV_MEDIA=$("$here/download-media.py" --print-dir)
+  export NETFLIX_TV_MEDIA
+  "$here/download-media.py"
+fi
+if [[ ${1:-} == --sample-video ]]; then export NETFLIX_TV_SAMPLE_VIDEO=1; shift; fi
+rebuild=0
+if [[ ${1:-} == --build ]]; then rebuild=1; shift; fi
+if [[ ${1:-} == --mock || ${1:-} == --image-audit ]]; then
+  tv_demo_build netflix-tv "$build" NETFLIX_TV_BUILD_MOCK ON >&2
+  if [[ $1 == --image-audit ]]; then
+    NETFLIX_TV_IMAGE_AUDIT=1 NETFLIX_TV_AUTOPLAY=0 "$build/tv-demo/netflix-tv/netflix-tv-mock" | grep '^ART,'
+    exit
+  fi
+  exec "$build/tv-demo/netflix-tv/netflix-tv-mock"
+fi
+if [[ ! -x "$exe" || $rebuild == 1 ]]; then
+  tv_demo_build netflix-tv "$build" NETFLIX_TV_BUILD_MOCK OFF
+fi
+if [[ ${1:-} == --test ]]; then exec "$exe" --test; fi
+tv_demo_check_display
+options=()
+if [[ ${1:-} == --tour ]]; then
+  options+=(--tour)
+  shift
+  if [[ -z ${NETFLIX_TV_MEDIA:-} ]]; then export NETFLIX_TV_SAMPLE_VIDEO=1; fi
+fi
+if [[ $# -eq 0 ]]; then set -- --width 1920 --height 1080; fi
+exec "$exe" "${options[@]}" "$@"
