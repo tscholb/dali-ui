@@ -47,14 +47,14 @@ struct TestCase
   testcase*                             tctPtr;
   bool                                  finished{false};
 
-  TestCase(int32_t index, testcase* testCase)
+  TestCase(int32_t index, testcase* testEntry)
   : testCase(index),
-    name(testCase->name),
+    name(testEntry->name),
     startTime(),
     startSystemTime(),
     result(0),
     childPid(0),
-    tctPtr(testCase)
+    tctPtr(testEntry)
   {
   }
   TestCase()
@@ -68,9 +68,9 @@ struct TestCase
   {
   }
 
-  TestCase(int32_t tc, const char* name)
+  TestCase(int32_t tc, const char* testName)
   : testCase(tc),
-    name(name),
+    name(testName),
     startTime(),
     startSystemTime(),
     result(0),

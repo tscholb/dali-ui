@@ -476,14 +476,14 @@ public:
     // Lock while removing taskS completed callback list to the queue
     Mutex::ScopedLock lock(mTasksCompletedCallbacksMutex);
 
-    auto iter = mTasksCompletedCallbackList.find(id);
-    if(iter == mTasksCompletedCallbackList.end())
+    auto completedIter = mTasksCompletedCallbackList.find(id);
+    if(completedIter == mTasksCompletedCallbackList.end())
     {
       // This task is already erased, or completed.
       // Erase from completed excute callback list.
 
       // Lock while removing excute callback list to the queue
-      Mutex::ScopedLock lock(mExcuteCallbacksMutex);
+      Mutex::ScopedLock executeLock(mExcuteCallbacksMutex);
 
       for(auto iter = mExcuteCallbackList.begin(); iter != mExcuteCallbackList.end();)
       {
@@ -503,7 +503,7 @@ public:
       return false;
     }
 
-    mTasksCompletedCallbackList.erase(iter);
+    mTasksCompletedCallbackList.erase(completedIter);
 
     return true;
   }
@@ -679,7 +679,7 @@ void AsyncTaskManager::AddTask(AsyncTaskPtr task)
 
       {
         // For thread safety
-        Mutex::ScopedLock lock(mRunningTasksMutex); // We can lock this mutex under mWaitingTasksMutex.
+        Mutex::ScopedLock runningLock(mRunningTasksMutex); // We can lock this mutex under mWaitingTasksMutex.
 
         // Finish all Running threads are working
         if(mRunningTasks.size() >= mTasks.GetElementCount())
@@ -1023,7 +1023,7 @@ AsyncTaskPtr AsyncTaskManager::PopNextTaskToProcess()
 
       // Check whether we try to running same task at multiple threads.
       {
-        Mutex::ScopedLock lock(mRunningTasksMutex); // We can lock this mutex under mWaitingTasksMutex.
+        Mutex::ScopedLock runningLock(mRunningTasksMutex); // We can lock this mutex under mWaitingTasksMutex.
         auto              task = *iter;
         auto              jter = std::find_if(mRunningTasks.begin(), mRunningTasks.end(), [task](const AsyncRunningTaskPair& element)
                      { return element.first == task; });
@@ -1040,7 +1040,7 @@ AsyncTaskPtr AsyncTaskManager::PopNextTaskToProcess()
         // Add Running queue
         {
           // Lock while popping task out from the queue
-          Mutex::ScopedLock lock(mRunningTasksMutex); // We can lock this mutex under mWaitingTasksMutex.
+          Mutex::ScopedLock runningLock(mRunningTasksMutex); // We can lock this mutex under mWaitingTasksMutex.
 
           mRunningTasks.insert(mRunningTasks.end(), std::make_pair(nextTask, RunningTaskState::RUNNING));
 
@@ -1123,7 +1123,7 @@ void AsyncTaskManager::CompleteTask(AsyncTaskPtr&& task)
 
         // Move task into completed, for ensure that AsyncTask destroy at main thread.
         {
-          Mutex::ScopedLock lock(mCompletedTasksMutex); // We can lock this mutex under mRunningTasksMutex.
+          Mutex::ScopedLock completedLock(mCompletedTasksMutex); // We can lock this mutex under mRunningTasksMutex.
 
           const bool callbackRequired = notify && (task->GetCallbackInvocationThread() == AsyncTask::ThreadType::MAIN_THREAD);
 

@@ -2948,8 +2948,8 @@ Dali::WebEngineCookieManager* WebEngine::GetCookieManager(bool isIncognito)
   return Internal::Adaptor::GetCookieManager(isIncognito);
 }
 
-WebEngine::WebEngine(const WebEngine& WebEngine)
-: BaseHandle(WebEngine)
+WebEngine::WebEngine(const WebEngine& webEngine)
+: BaseHandle(webEngine)
 {
 }
 
