@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include "../search-keyboard.h"
 #include <array>
 #include <cstdint>
 #include <map>
@@ -43,7 +44,9 @@ enum class Panel
   Gaming,
   Service,
   Manage,
-  Credits
+  Credits,
+  ArtLibrary,
+  Media
 };
 enum class InputPage
 {
@@ -51,7 +54,9 @@ enum class InputPage
   Actions,
   Rename,
   Remote,
-  Preview
+  Preview,
+  UsbList,
+  UsbViewer
 };
 enum class SettingsPage
 {
@@ -61,7 +66,55 @@ enum class SettingsPage
   Search,
   Adjust,
   Alerts,
-  Reorder
+  Reorder,
+  Bluetooth
+};
+enum class GuidePopup
+{
+  None,
+  Schedule,
+  Details
+};
+struct ChannelMenu
+{
+  bool          open  = false;
+  int           group = 0, category = -1, focus = 0, returnVideo = -1;
+  bool returnToSearch = false;
+  std::set<int> hidden;
+};
+struct AppPopup
+{
+  enum class Page
+  {
+    Closed,
+    Menu,
+    Pin,
+    Reinstall,
+    Done
+  };
+  enum class Task
+  {
+    Lock,
+    Unlock,
+    Launch,
+    Resume,
+    Shortcut,
+    Remove,
+    Parental,
+    Card,
+    Reinstall
+  };
+  Page   page = Page::Closed;
+  Task   task = Task::Lock;
+  int    id = -1, selection = 0, digit = 0;
+  bool   cancel = false, error = false;
+  string input;
+};
+enum class SortStep
+{
+  None,
+  Button,
+  Preview
 };
 struct Choice
 {
@@ -69,15 +122,88 @@ struct Choice
   int    id = -1;
   string group{};
 };
-struct Search
+using Search = TvDemo::SearchKeyboard;
+struct UsbItem
 {
-  static constexpr int Columns = 7, LastKey = 33;
-  int                  pos = 0, result = -1, layout = 0;
-  std::u32string       input;
-  string               query() const;
-  string               keyLabel(int index) const;
-  bool                 matches(const string& name) const;
-  void                 type(const string& key);
+  int id, type;
+};
+struct UsbBrowser
+{
+  static constexpr int Port = 4, Columns = 4, VisibleRows = 2;
+  int                  filter = 0, sort = 0, cursor = 0, control = -1;
+  int                  elapsed = 0;
+  bool                 paused  = false;
+};
+struct Mat
+{
+  int style = 0, colour = 0;
+};
+enum class Collection { None, History, Photos, Usb };
+struct Transfer
+{
+  enum class Page { Off, Select, Sent };
+  Page page = Page::Off;
+  std::set<int> marked;
+  int added = 0;
+  bool cancel = false;
+};
+struct MultiView
+{
+  enum class Page { Off, Pick, Approve, Watch, Tools };
+  enum class Layout { Split, Inset };
+  static constexpr int Phone = 6;
+  Page page = Page::Off;
+  Layout layout = Layout::Split;
+  // The indices in ports are stable, even when the user renames a device.
+  std::array<int, 2> sources{0, -1};
+  int focus = 0, target = 1, candidate = 0, tool = 0;
+  int size = 0, corner = 0, inset = 1;
+  bool full = false, deny = false, direct = false, adding = false;
+  bool active() const { return page != Page::Off; }
+};
+struct Member
+{
+  std::u32string name;
+  int            avatar   = 0;
+  bool           signedIn = true;
+  std::set<int>  saved, favourites, favouriteChannels;
+  int            lastInput = -1, lastMedia = -1;
+  int preferredService = -1;
+  std::set<int> continueServices;
+  bool previewSound = false;
+  std::vector<int> photos, history;
+  std::map<int, Mat> mats;
+  UsbBrowser     usb;
+  string         label() const;
+};
+struct Profiles
+{
+  enum class Page
+  {
+    Choose,
+    Edit,
+    Name,
+    Login,
+    Logout
+  };
+  static constexpr int Limit = 4, AvatarCount = 6;
+  std::vector<Member>  members;
+  Member               guest;
+  Page                 page   = Page::Choose;
+  int                  active = 0, index = 0, row = 0, shortcut = 0;
+  int                  field = 0, avatar = 0;
+  bool                 cancel = false, fromSaved = false;
+  Search               keyboard;
+  std::u32string       draft;
+  string               error;
+  Profiles();
+  bool adding() const
+  {
+    return index == int(members.size());
+  }
+  void reset();
+  void beginEdit();
+  bool validName(const std::u32string& name);
 };
 struct Devices
 {
@@ -108,6 +234,8 @@ struct Settings
   Order                      order = DefaultOrder, draft = DefaultOrder;
   std::array<int, 14>        values{0, 16, 0, 0, 0, 0, 1, 0, 0, 0};
   std::vector<int>           history;
+  int                        device = 0, connected = -1;
+  bool                       confirming = false, cancel = false;
   void                       edit(int id);
   const std::vector<string>& choices() const;
   string                     value(int id) const;
@@ -117,6 +245,7 @@ struct Library
 {
   string                                     root;
   std::vector<Asset>                         slots;
+  std::vector<UsbItem>                       media;
   std::map<int, Asset>                       byId;
   std::array<int, 3>                         covers{{-1, -1, -1}};
   int                                        shadeX{-1}, shadeY{-1};
@@ -142,6 +271,12 @@ struct Fade
   bool  horizontal = false;
   float start = 0, end = 1, from = 0, to = 1;
 };
+enum class Flow
+{
+  Fixed,
+  Shelf,
+  Prefetch
+};
 struct Element
 {
   string   key;
@@ -157,12 +292,30 @@ struct Element
   int      desiredW = 0, desiredH = 0;
   Fade     fade{};
   float    squareness = 0;
+  Flow     flow       = Flow::Fixed;
+  bool     focusFrame = false;
+  bool     covered = false;
+  // Focus is a render transform. Keep the underlying decode and layout sizes stable.
+  float zoom = 1, centerX = 0, centerY = 0;
+  float drawX() const
+  {
+    return x + (x - centerX) * (zoom - 1);
+  }
+  float drawY() const
+  {
+    return y + (y - centerY) * (zoom - 1);
+  }
 };
 using Scene = std::vector<Element>;
 struct Stats
 {
   int    ready{}, total{}, textures{}, pending{};
-  double pixelMiB{}, rssMiB{};
+  int    failed{}, prefetched{}, retiring{};
+  int    peakRetiring{};
+  double peakMiB{};
+  double pixelMiB{}, rssMiB = -1., hwmMiB = -1.;
+  int coveredImages{};
+  double frontMiB{}, coveredMiB{}, sharedMiB{}, prefetchMiB{}, retiringMiB{}, loadAllMiB{};
 };
 struct Model
 {
@@ -177,6 +330,7 @@ struct Model
   // Content rows increase downwards. The app strip sits between the first two rails.
   enum Row
   {
+    MediaOptions = -5,
     GameOptions = -4,
     Prompts     = -3,
     Navigation  = -2,
@@ -191,25 +345,68 @@ struct Model
   bool                      companion    = false;
   int                       tab = ForYou, row = Featured, col = 0, hero = 0, dialog = -1, app = -1;
   bool                      gradients = false, all = false, fit = false, hud = false, help = false, preload = false;
-  std::set<int>             saved;
+  bool                      motion = true, immediate = false, fitGuide = false;
+  Profiles                  profiles;
+  Member&       viewer() { return profiles.active < 0 ? profiles.guest : profiles.members.at(profiles.active); }
+  const Member& viewer() const { return profiles.active < 0 ? profiles.guest : profiles.members.at(profiles.active); }
+  std::vector<UsbItem> usbItems() const;
+  bool                 advanceUsb(int milliseconds);
+  Transfer transfer;
+  Collection collection = Collection::None;
+  bool matEditing = false;
+  Mat matDraft;
+  Mat artMat(int id) const;
+  MultiView multi;
+  enum MediaItem { Preference, Continue, Later, Parental, Sound, MediaCount };
+  bool parental = false;
+  int mediaReturnCol = 0;
+  struct GameBar
+  {
+    bool open = false;
+    int focus = 0, genre = 0, ratio = 0;
+  } gameBar;
+  bool gameSource() const;
+  bool gameBarAvailable() const;
+  string mediaValue(int index) const;
+  void mediaChoices(std::vector<Choice>& choices) const;
+  int sourceImage(int port) const;
+  std::vector<int> sourceChoices() const;
   std::array<int, AppCount> appOrder{};
-  bool                      editing = false;
-  int                       picked  = -1;
+  // Each array is a permutation. The suffix after the visible count holds hidden apps.
+  std::array<int, AppCount> draftApps{};
+  int                       visibleApps = AppCount, draftCount = AppCount;
+  int                       picked = -1, editOrigin = 0;
+  bool                      editing = false, hiddenRow = false;
+  SortStep                  sorting = SortStep::None;
+  bool                           undoSort = false;
+  std::array<int, AppCount>      sortedApps{};
+  std::array<unsigned, AppCount> appUses{};
+  std::set<int>                  lockedApps;
+  AppPopup                       appPopup;
+  ChannelMenu                    channelMenu;
+  int                            shortcutId(int asset) const;
+  bool                           shortcutLocked(int shortcut) const;
+  std::vector<int>               channelRows() const;
+  int                            tunedChannel() const;
+  bool                           channelAvailable() const;
+  GuidePopup                     guidePopup  = GuidePopup::None;
+  bool                      cancelGuide = false;
+  bool                      hasHoldAction() const;
+  void                      beginAppEdit(bool pick);
+  void                      editApps(const string& key, bool ok, bool back);
   Panel                     panel   = Panel::None;
   int                       option  = 0;
   Search                    search;
   Devices                   devices;
   Settings                  settings;
-  // One resume target per session. Inputs use a port so edits to the name
-  // and icon are reflected when the user returns to the home screen.
-  int                 lastInput = -1, lastMedia = -1;
+  // Each profile remembers its own resume target. Device names are shared.
   int                 inputImage(int port) const;
-  int                 filter = 0, slot = 0, recent = -1, action = 0;
+  int                 filter = 0, slot = 0, action = 0;
   bool                playing = false, slideshow = false, autoUpdate = false, controller = false;
   bool                artDetails = false;
   int                 gameRating = 0, gamePreference = 0;
   bool                tailored = false, music = false;
-  std::set<int>       installed, updates, favourites, reservations;
+  std::set<int>       installed, updates, reservations;
   std::array<bool, 6> services{};
   std::vector<int>    gallery;
   std::vector<string> actions() const;
@@ -219,7 +416,7 @@ struct Model
   bool                advanceSlide();
   bool                enteringText() const
   {
-    return !help && (panel == Panel::Search || (panel == Panel::Settings && settings.page == SettingsPage::Search)) && dialog < 0;
+    return !help && !multi.active() && (panel == Panel::Search || (panel == Panel::Profile && profiles.page == Profiles::Page::Name) || (panel == Panel::Settings && settings.page == SettingsPage::Search)) && dialog < 0;
   }
   bool inputTiles() const
   {
@@ -236,18 +433,39 @@ struct Model
 
 private:
   void selectTab(int section);
+  void channelKey(const string& k, bool ok, bool back);
+  void tune(int index);
+  void playBroadcast(int id);
+  void showGuide(int index);
+  void startMulti(bool phone = false);
+  void mediaKey(const string& key, bool ok, bool back);
+  void barKey(const string& key, bool ok, bool back);
+  void multiKey(const string& k, bool ok, bool back);
+  void rememberArt();
+  void openCollection(Collection source);
+  void collectionKey(const string& k, bool ok, bool back);
+  void galleryKey(const string& k, bool ok, bool back);
+  void closeGuide();
+  void appPopupKey(const string& k, bool ok, bool back);
+  void showAppMenu(int id);
+  void requestPin(int id, AppPopup::Task task);
+  void launchApp(int id);
+  void useShortcut(bool verified = false);
+  void removeApp();
   void open(Panel menu);
   void panelKey(const string& k, bool ok, bool back);
   void openItem(int id);
-  void openGallery(std::vector<int> ids, int first, bool slides = false);
+  void openGallery(std::vector<int> ids, int first, bool slides = false, bool details = false);
   void hubAction();
+  void enterInput(int port);
+  void usbKey(const string& k, bool ok, bool back);
+  void profileKey(const string& k, bool ok, bool back);
   void deviceKey(const string& k, bool ok, bool back);
   void settingsKey(const string& k, bool ok, bool back);
   void searchKey(const string& k, bool ok, bool back);
   void detailKey(const string& k, bool ok, bool back);
 };
 string                     title(int index);
-double                     rssMiB();
 void                       writeScene(const Library&, const Scene&, const string&);
 void                       exercise(const Library&);
 void                       audit(const Library&, const string& file);

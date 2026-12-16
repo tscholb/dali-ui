@@ -35,7 +35,8 @@ void Settings::edit(int id)
 {
   selected = id;
   origin   = page;
-  page     = SettingsPage::Adjust;
+  page     = id == 5 && origin != SettingsPage::Quick ? SettingsPage::Bluetooth : SettingsPage::Adjust;
+  confirming = cancel = false;
 }
 
 string Settings::value(int id) const
@@ -58,6 +59,7 @@ void Settings::adjust(int direction)
     int size = static_cast<int>(choices().size());
     if(!size) return;
     v = (v + direction + size) % size;
+    if(selected == 5 && !v) connected = -1;
   }
 }
 
@@ -88,10 +90,20 @@ string Model::station(int id) const
 }
 void Model::open(Panel menu)
 {
-  panel  = menu;
+  channelMenu.open = false;
+  channelMenu.returnVideo = -1;
+  channelMenu.returnToSearch = false;
+  collection = Collection::None;
+  matEditing = false;
+  transfer = {};
+  gameBar.open = false;
+  panel      = menu;
+  guidePopup = GuidePopup::None;
   option = slot = action = 0;
   playing = slideshow = false;
   artDetails          = false;
+  if(menu == Panel::Profile) profiles.reset();
+  if(menu != Panel::Saved) profiles.fromSaved = false;
   if(menu == Panel::Search) search = Search{};
   if(menu == Panel::Inputs) devices.page = InputPage::Tiles;
   if(menu == Panel::Settings)
@@ -106,35 +118,16 @@ void Model::openItem(int id)
 {
   dialog  = id;
   action  = 0;
-  playing = tab == Live && panel == Panel::None;
-  if(playing || panel == Panel::Guide)
-  {
-    lastMedia = id;
-    lastInput = -1;
-  }
-}
-void Model::openGallery(std::vector<int> ids, int first, bool slides)
-{
-  open(Panel::Gallery);
-  gallery = std::move(ids);
-  option  = first;
-  if(!gallery.empty()) recent = gallery.at(option);
-  slideshow = slides && gallery.size() > 1;
-}
-bool Model::advanceSlide()
-{
-  if(help || panel != Panel::Gallery || !slideshow) return false;
-  option = (option + 1) % gallery.size();
-  recent = gallery.at(option);
-  return true;
+  playing = false;
+  if(tab == Live && panel == Panel::None) playBroadcast(id);
 }
 
 string Model::panelTitle() const
 {
   switch(panel)
   {
-    case Panel::Profile:
-      return "내 프로필";
+    case Panel::Media:
+      return mediaItems[col];
     case Panel::Saved:
       return "내 보관함";
     case Panel::Manage:
@@ -150,8 +143,6 @@ std::vector<Choice> Model::options() const
   std::vector<Choice> items;
   switch(panel)
   {
-    case Panel::Profile:
-      return {{"내 보관함     " + to_string(saved.size())}, {"앱 순서 편집"}, {"TV 홈 가이드"}};
     case Panel::Settings:
       if(search.input.empty() && !settings.history.empty())
       {
@@ -190,8 +181,11 @@ std::vector<Choice> Model::options() const
       }
       break;
     }
+    case Panel::Media:
+      mediaChoices(items);
+      break;
     case Panel::Saved:
-      for(int id : saved) items.push_back({itemTitle(id), id});
+      for(int id : viewer().saved) items.push_back({itemTitle(id), id});
       break;
     case Panel::Manage:
       for(int id : lib.sections[Apps])
@@ -219,7 +213,7 @@ std::vector<string> Model::actions() const
   switch(tab)
   {
     case Art:
-      return {"최근 감상", "즐겨찾기", "슬라이드 쇼", "내 사진"};
+      return {"최근 감상", "즐겨찾기", "슬라이드 쇼", "내 사진", "감상 기록"};
     case Live:
       return {"편성표", "전체", "영화", "스포츠", "음악", "자연", "키즈"};
     case Game:
@@ -237,14 +231,16 @@ void Model::hubAction()
   switch(tab)
   {
     case Art:
-      if(col == 0)
-        openGallery(recent < 0 ? std::vector<int>{lib.covers[1]} : std::vector<int>{recent}, 0);
+      if(col == 0 && !viewer().history.empty())
+        openGallery({viewer().history.front()}, 0);
       else if(col == 1)
-        openGallery({favourites.begin(), favourites.end()}, 0);
+        openGallery({viewer().favourites.begin(), viewer().favourites.end()}, 0);
       else if(col == 2)
         openGallery(lib.sections[Art], 0, true);
+      else if(col == 3)
+        openCollection(Collection::Photos);
       else
-        openGallery({lib.covers.begin(), lib.covers.end()}, 0);
+        openCollection(Collection::History);
       break;
     case Live:
       if(!col)
@@ -319,33 +315,26 @@ void Model::detailKey(const string& k, bool ok, bool back)
   if(playing) return;
   if(lib.get(dialog).role != "photo")
   {
-    action = installed.count(dialog) ? std::clamp(action + delta(k), 0, 1) : 0;
-    if(!ok) return;
-    if(action == 1)
+    if(installed.count(dialog) && (k == "Down" || k == "Menu" || k == "F2"))
     {
-      if(lastMedia == dialog) lastMedia = -1;
-      installed.erase(dialog);
-      updates.erase(dialog);
-      if(tab == Apps && row >= FirstShelf)
-      {
-        const auto shelves = rails();
-        if(row > int(shelves.size()))
-        {
-          row = Shortcuts;
-          col = 0;
-        }
-        else
-          col = std::min(col, int(shelves[row - 1].size()) - 1);
-      }
-      action = 0;
+      showAppMenu(dialog);
+      return;
+    }
+    action = installed.count(dialog) ? std::clamp(action + delta(k), 0, 2) : 0;
+    if(!ok) return;
+    if(action == 2)
+      showAppMenu(dialog);
+    else if(action == 1)
+    {
+      if(lockedApps.count(dialog)) requestPin(dialog, AppPopup::Task::Remove);
+      else removeApp();
     }
     else if(!installed.count(dialog))
       installed.insert(dialog);
     else if(!updates.erase(dialog))
     {
-      playing   = true;
-      lastMedia = dialog;
-      lastInput = -1;
+      if(lockedApps.count(dialog)) requestPin(dialog, AppPopup::Task::Launch);
+      else launchApp(dialog);
     }
     return;
   }
@@ -356,16 +345,21 @@ void Model::detailKey(const string& k, bool ok, bool back)
     playing = true;
     return;
   }
-  toggle(saved, dialog);
+  toggle(viewer().saved, dialog);
   if(panel == Panel::Saved)
   {
     dialog = -1;
-    option = std::max(0, std::min(option, int(saved.size()) - 1));
+    option = std::max(0, std::min(option, int(viewer().saved.size()) - 1));
   }
 }
 void Model::deviceKey(const string& k, bool ok, bool back)
 {
   auto& d = devices;
+  if(d.page == InputPage::UsbList || d.page == InputPage::UsbViewer)
+  {
+    usbKey(k, ok, back);
+    return;
+  }
   if(d.page == InputPage::Preview && tab == ForYou && row == Featured && (back || ok))
   {
     open(Panel::None);
@@ -390,11 +384,7 @@ void Model::deviceKey(const string& k, bool ok, bool back)
         d.page   = InputPage::Actions;
         d.action = 0;
       }
-      else if(ok)
-      {
-        d.page = InputPage::Preview;
-        if(option < 5) lastInput = d.active = option;
-      }
+      else if(ok) enterInput(option);
       break;
     case InputPage::Actions:
       d.action = std::clamp(d.action + delta(k), 0, 2);
@@ -432,6 +422,9 @@ void Model::deviceKey(const string& k, bool ok, bool back)
         d.page = InputPage::Tiles;
       }
       break;
+    case InputPage::UsbList:
+    case InputPage::UsbViewer:
+      break;
     case InputPage::Preview:
       if(ok) d.page = InputPage::Tiles;
       break;
@@ -442,6 +435,29 @@ void Model::settingsKey(const string& k, bool ok, bool back)
   using Focus  = Settings::Focus;
   auto&     s  = settings;
   const int dx = (k == "Right") - (k == "Left");
+  if(s.page == SettingsPage::Bluetooth)
+  {
+    if(s.confirming)
+    {
+      if(ok && !s.cancel)
+      {
+        s.connected = s.connected == s.device ? -1 : s.device;
+        if(s.connected >= 0) s.values[5] = 1;
+      }
+      if(ok || back) s.confirming = false;
+      else if(dx) s.cancel = dx > 0;
+    }
+    else if(back || k == "Left")
+      s.page = s.origin;
+    else if(ok || k == "Right")
+    {
+      s.confirming = true;
+      s.cancel     = false;
+    }
+    else
+      s.device = std::clamp(s.device + delta(k), 0, int(std::size(bluetoothDevices)) - 1);
+    return;
+  }
   if(s.page == SettingsPage::Adjust)
   {
     if(back || ok)
@@ -518,7 +534,7 @@ void Model::settingsKey(const string& k, bool ok, bool back)
   }
   if(s.focus != Focus::Grid)
   {
-    s.button = std::clamp(s.button + dx, 0, 1);
+    s.button = std::clamp(s.button + dx, s.focus == Focus::Tools ? -1 : 0, 1);
     if(s.focus == Focus::Footer)
     {
       if(k == "Up") s.focus = Focus::Grid;
@@ -537,7 +553,12 @@ void Model::settingsKey(const string& k, bool ok, bool back)
       if(k == "Up")
         s.page = SettingsPage::Preview;
       else if(k == "Down")
+      {
+        s.button = std::max(0, s.button);
         s.focus = Focus::Status;
+      }
+      else if(ok && s.button == -1)
+        startMulti();
       else if(ok && !s.button)
         s.page = SettingsPage::Alerts;
       else if(ok)
@@ -600,6 +621,22 @@ void Model::settingsKey(const string& k, bool ok, bool back)
 
 void Model::panelKey(const string& k, bool ok, bool back)
 {
+  if(panel == Panel::Media)
+  {
+    mediaKey(k, ok, back);
+    return;
+  }
+  if(panel == Panel::Profile)
+  {
+    profileKey(k, ok, back);
+    return;
+  }
+  if(back && panel == Panel::Saved && profiles.fromSaved)
+  {
+    open(Panel::Profile);
+    profiles.row = 2;
+    return;
+  }
   if(panel == Panel::Inputs)
   {
     deviceKey(k, ok, back);
@@ -608,6 +645,29 @@ void Model::panelKey(const string& k, bool ok, bool back)
   if(panel == Panel::Settings)
   {
     settingsKey(k, ok, back);
+    return;
+  }
+  if(panel == Panel::Guide && guidePopup != GuidePopup::None)
+  {
+    if(ok && !cancelGuide && guidePopup == GuidePopup::Schedule)
+      toggle(reservations, option * 4 + slot);
+    if(ok || back) guidePopup = GuidePopup::None;
+    else if(k == "Left" || k == "Right") cancelGuide = k == "Right";
+    return;
+  }
+  if(panel == Panel::ArtLibrary)
+  {
+    collectionKey(k, ok, back);
+    return;
+  }
+  if(panel == Panel::Gallery)
+  {
+    galleryKey(k, ok, back);
+    return;
+  }
+  if(back && panel == Panel::Guide)
+  {
+    closeGuide();
     return;
   }
   if(back || (panel == Panel::Credits && ok))
@@ -619,54 +679,15 @@ void Model::panelKey(const string& k, bool ok, bool back)
   {
     option = std::clamp(option + (k == "Down") - (k == "Up"), 0, int(std::size(channels)) - 1);
     slot   = std::clamp(slot + (k == "Right") - (k == "Left"), 0, int(std::size(hours)) - 1);
-    if(ok && slot)
-      toggle(reservations, option * 4 + slot);
+    if(k == "Menu" || k == "F2" || (ok && slot))
+    {
+      guidePopup  = ok ? GuidePopup::Schedule : GuidePopup::Details;
+      cancelGuide = false;
+    }
     else if(ok)
     {
-      openItem(programme(option, 0));
-      playing = true;
+      tune(option);
     }
-    return;
-  }
-  if(panel == Panel::Gallery)
-  {
-    if(gallery.empty()) return;
-    int count = int(gallery.size());
-    if(artDetails)
-    {
-      if(k == "Down" && action < 2 && count > 1)
-      {
-        action = 2;
-        slot   = 0;
-        return;
-      }
-      if(k == "Up") action = 0;
-      if(action < 2)
-        action = std::clamp(action + (k == "Right") - (k == "Left"), 0, 1);
-      else
-      {
-        slot = std::clamp(slot + delta(k), 0, std::min(5, count - 1) - 1);
-        if(ok)
-        {
-          option = (option + 1 + slot) % count;
-          recent = gallery[option];
-          action = slot = 0;
-        }
-        return;
-      }
-      if(ok && action == 1)
-        toggle(favourites, recent);
-      else if(ok || k == "F2")
-      {
-        artDetails = false;
-        slideshow  = k == "F2" && count > 1;
-      }
-      return;
-    }
-    option = (option + delta(k) + count) % count;
-    recent = gallery.at(option);
-    if(ok) toggle(favourites, recent);
-    if(k == "F2" && count > 1) slideshow = !slideshow;
     return;
   }
   if(panel == Panel::Service)
@@ -678,6 +699,11 @@ void Model::panelKey(const string& k, bool ok, bool back)
   const auto choices = options();
   if(choices.empty()) return;
   option = std::clamp(option + delta(k), 0, int(choices.size()) - 1);
+  if(panel == Panel::Manage && (k == "F2" || k == "Menu"))
+  {
+    showAppMenu(choices.at(option).id);
+    return;
+  }
   if(!ok) return;
   if(panel == Panel::Saved || panel == Panel::Manage)
     openItem(choices.at(option).id);
@@ -714,21 +740,6 @@ void Model::panelKey(const string& k, bool ok, bool back)
       settings.selected = ids[option];
       settings.adjust(1);
     }
-  }
-  else if(panel == Panel::Profile)
-  {
-    if(!option)
-      open(Panel::Saved);
-    else if(option == 1)
-    {
-      selectTab(ForYou);
-      open(Panel::None);
-      row     = Shortcuts;
-      col     = 0;
-      editing = true;
-    }
-    else
-      help = true;
   }
 }
 } // namespace TvHome

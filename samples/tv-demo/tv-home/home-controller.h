@@ -10,8 +10,9 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
-#include <unordered_set>
+#include "home-measurement.h"
 #include "home-model.h"
+#include "home-motion.h"
 
 namespace TvHome
 {
@@ -24,11 +25,6 @@ inline UiColor ColorFor(unsigned c, float alpha = 1.f)
 {
   return UiColor(float((c >> 16) & 255) / 255, float((c >> 8) & 255) / 255, float(c & 255) / 255, alpha);
 }
-struct Node
-{
-  Element spec;
-  View    view;
-};
 inline bool SameVisual(const Element& a, const Element& b)
 {
   if(a.kind == Kind::Gradient && (a.fade.horizontal != b.fade.horizontal || a.fade.start != b.fade.start || a.fade.end != b.fade.end || a.fade.from != b.fade.from || a.fade.to != b.fade.to)) return false;
@@ -44,7 +40,7 @@ public:
   void Init(Application application)
   {
     app = application;
-    Mount(application.GetWindow());
+    Mount(application.GetWindow(), std::getenv("TV_HOME_MEASURE"));
   }
   void Dispatch(const std::string& key)
   {
@@ -53,22 +49,26 @@ public:
       if(app) app.Quit();
       return;
     }
-    Render();
+    Render(key);
   }
-  void Mount(Window target)
+  void Mount(Window target, const char* report = nullptr)
   {
     window = target;
     window.SetBackgroundColor(Vector4(0, 0, 0, 1));
     window.KeyEventSignal().Connect(this, &HomeController::Key);
     window.ResizedSignal().Connect(this, &HomeController::Resize);
+    playHold = Timer::New(1000);
+    playHold.TickSignal().Connect(this, &HomeController::HoldPlay);
+    channelHold = Timer::New(1000);
+    channelHold.TickSignal().Connect(this, &HomeController::HoldChannel);
     hold = Timer::New(600);
     hold.TickSignal().Connect(this, &HomeController::HoldInput);
-    if(app)
+    if(app && !report)
     {
       if(const char* config = std::getenv("TV_HOME_MODES"))
       {
         for(char mode : std::string(config))
-          if(mode == 'g' || mode == 'c' || mode == 'd' || mode == 'm' || mode == 'p') model.key(std::string(1, mode));
+          if(mode == 'e' || mode == 'g' || mode == 'c' || mode == 'd' || mode == 'm' || mode == 'p' || mode == 't' || mode == 'r') model.key(std::string(1, mode));
       }
       if(const char* log = std::getenv("TV_HOME_CSV"))
       {
@@ -76,18 +76,46 @@ public:
         if(!csv)
           std::cerr << "Cannot write " << log << '\n';
         else
-          csv << "ms,step,state,mode,residency,size,ready,views,texture_handles,pixel_mib,rss_mib\n";
+          csv << "ms,step,state,mode,residency,size,ready,views,texture_handles,pixel_mib,rss_mib,motion,release,prefetched,retiring,failed,transitioning,peak_pixel_mib,peak_retiring,guide_channel,guide_slot,preview_width,preview_height,covered_images,front_mib,covered_mib,shared_mib,prefetch_mib,retiring_mib,all_mib,vm_hwm_mib\n";
       }
       const char* tourFlag = std::getenv("TV_HOME_TOUR");
       autoRun              = tourFlag && std::string(tourFlag) == "1";
     }
     running = autoRun;
     start   = Clock::now();
+    sampler = Timer::New(33);
+    sampler.TickSignal().Connect(this, &HomeController::SampleTransition);
+    if(report)
+    {
+      measurement.start(report, !app);
+      Dispatch(measurement.key());
+      if(app)
+      {
+        timer = Timer::New(33);
+        timer.TickSignal().Connect(this, &HomeController::MeasureFrame);
+        timer.Start();
+      }
+      return;
+    }
     Render();
     timer = Timer::New(300);
     timer.TickSignal().Connect(this, &HomeController::Tick);
     timer.Start();
   }
+
+  // The mock harness advances this after Render. The real window uses a timer.
+  bool MeasureFrame()
+  {
+    const auto size = window.GetPositionSize();
+    const char* marker = measurement.marker();
+    const auto result = measurement.sample(Probe(), IsTransitioning(), size.width, size.height, !marker || nodes.count(marker));
+    if(result == Measurement::Result::Next) Dispatch(measurement.key());
+    if(result == Measurement::Result::Wait || result == Measurement::Result::Next) return true;
+    measurementFinished = result == Measurement::Result::Done;
+    if(app) app.Quit();
+    return false;
+  }
+  bool MeasurementOk() const { return !measurement.active() || measurementFinished; }
 
 private:
   View Create(const Element& e)
@@ -113,6 +141,9 @@ private:
       case Kind::Image:
       {
         auto image = ImageView::New();
+        image.SetSynchronousLoading(false);
+        image.SetLoadPolicy(Ui::Image::LoadPolicy::ATTACHED);
+        image.SetReleasePolicy(Ui::Image::ReleasePolicy::DETACHED);
         image.SetImageLoadWithViewSizeEnabled(false);
         if(e.id >= 0)
         {
@@ -124,7 +155,15 @@ private:
         {
           const auto& role = model.lib.get(e.id).role;
           if(role == "photo")
+          {
             image.SetFittingMode(Ui::Image::FittingMode::OVER_FIT_KEEP_ASPECT_RATIO);
+            // A colour visual avoids loading another texture for the placeholder.
+            if(e.key.compare(0, 4, "load") != 0)
+            {
+              image.SetBackgroundColor(ColorFor(0x263445));
+              image.ResourceReadySignal().Connect(this, &HomeController::PhotoReady);
+            }
+          }
           else if(role != "gradient" && role != "soft")
             image.SetFittingMode(Ui::Image::FittingMode::FIT_KEEP_ASPECT_RATIO);
         }
@@ -153,6 +192,16 @@ private:
     if(e.radius > 0) view.SetCornerRadius(e.radius * scale);
     if(e.squareness > 0) view.SetCornerSquareness(e.squareness);
     return view;
+  }
+  void PhotoReady(View view)
+  {
+    auto image = ImageView::DownCast(view);
+    if(!image || image.GetLoadingStatus() == Ui::Visual::ResourceStatus::PREPARING) return;
+    image.ResourceReadySignal().Disconnect(this, &HomeController::PhotoReady);
+    if(image.GetLoadingStatus() == Ui::Visual::ResourceStatus::READY)
+      image.ClearBackground();
+    else
+      image.SetBackgroundColor(ColorFor(0x412933));
   }
   void ReleaseBanner()
   {
@@ -183,13 +232,13 @@ private:
     crossfade.FinishedSignal().Connect(this, &HomeController::FinishFade);
     crossfade.Play();
   }
-  void Render()
+  void Render(const string& key = {})
   {
     auto size = window.GetPositionSize();
     if(size.width < 1 || size.height < 1) return;
     const float nextScale = std::min(size.width / 1920.f, size.height / 1080.f);
     const bool  resized   = nextScale != scale;
-    if(resized && outgoing)
+    if((resized || !model.motion || key == "d") && outgoing)
     {
       if(crossfade) crossfade.Clear();
       crossfade.Reset();
@@ -200,19 +249,31 @@ private:
     auto                        ox = (size.width - 1920 * scale) / 2, oy = (size.height - 1080 * scale) / 2;
     std::map<std::string, Node> next;
     auto                        scene = model.scene(last, scale);
-    std::vector<std::string>    order;
-    bool                        changed       = false;
-    bool                        waitForBanner = false;
+    // Observe the existing draw order without detaching or hiding any actor.
+    // A translucent dialog or a partial box does not count as an opaque cover.
+    bool covered = false;
+    for(auto it = scene.rbegin(); it != scene.rend(); ++it)
+    {
+      it->covered = covered;
+      if(it->kind == Kind::Box && it->alpha == 1.f && it->radius == 0 && it->zoom == 1.f &&
+         it->x == 0 && it->y == 0 && it->w == 1920 && it->h == 1080) covered = true;
+    }
+    motion.Begin(model, scene, nodes, scale, resized || ox != previousX || oy != previousY, key);
+    std::vector<std::string> order;
+    bool                     changed       = false;
+    bool                     waitForBanner = false;
     for(auto& e : scene)
     {
-      auto it = nodes.find(e.key);
-      View v;
-      bool attach = false;
+      auto          it = nodes.find(e.key);
+      View          v;
+      bool          attach = false;
+      const Vector3 target(ox + e.drawX() * scale, oy + e.drawY() * scale, 0.f);
       if(it != nodes.end() && SameVisual(it->second.spec, e) && !(resized && e.kind == Kind::Label))
       {
         v = it->second.view;
+        motion.Place(v, e, &it->second.spec, target, false);
         if(e.kind == Kind::Label && it->second.spec.content != e.content) Label::DownCast(v).SetText(e.content.c_str());
-        if(!resized && it->second.spec.w == e.w && it->second.spec.h == e.h && it->second.spec.x == e.x && it->second.spec.y == e.y && ox == previousX && oy == previousY)
+        if(!resized && it->second.spec.w == e.w && it->second.spec.h == e.h && it->second.spec.drawX() == e.drawX() && it->second.spec.drawY() == e.drawY() && ox == previousX && oy == previousY)
         {
           nodes.erase(it);
           order.push_back(e.key);
@@ -225,7 +286,8 @@ private:
       {
         v      = Create(e);
         attach = changed = true;
-        if(e.key == "banner" && it != nodes.end())
+        motion.Place(v, e, nullptr, target, true);
+        if(model.motion && e.key == "banner" && it != nodes.end())
         {
           // Keep at most one ready photo while the latest request is loading.
           // A size experiment must release the original immediately.
@@ -246,18 +308,11 @@ private:
             v.SetProperty(Actor::Property::OPACITY, 0.f);
           }
         }
-        if(!resized && (e.key == "tabFocus" || (e.key.size() >= 4 && e.key.compare(e.key.size() - 4, 4, "Ring") == 0)))
-        {
-          v.SetProperty(Actor::Property::OPACITY, .45f);
-          auto highlight = Animation::New(.13f);
-          highlight.AnimateTo(Property(v, Actor::Property::OPACITY), 1.f, AlphaFunction::EASE_OUT);
-          highlight.Play();
-        }
       }
       v.SetRequestedWidth(e.w * scale);
       v.SetRequestedHeight(e.h * scale);
-      v.SetRequestedX(ox + e.x * scale);
-      v.SetRequestedY(oy + e.y * scale);
+      v.SetRequestedX(target.x);
+      v.SetRequestedY(target.y);
       if(resized && e.radius > 0) v.SetCornerRadius(e.radius * scale);
       if(attach) window.Add(v);
       order.push_back(e.key);
@@ -269,20 +324,33 @@ private:
       crossfade.Reset();
       ReleaseBanner();
     }
-    for(auto& [name, n] : nodes) n.view.Unparent();
+    // Iterate in the old draw order, not map order. A fading image must
+    // stay behind its caption and in front of its own border.
+    for(const auto& name : drawOrder)
+    {
+      auto old = nodes.find(name);
+      if(old != nodes.end()) motion.Remove(old->second, model.immediate);
+    }
     nodes.swap(next);
     previousX = ox;
     previousY = oy;
     // Keep matching ImageView handles alive across focus changes instead of reloading the page.
-    if(changed || order != drawOrder)
+    if(changed || order != drawOrder || !motion.Exiting().empty())
     {
-      for(auto& key : order)
+      bool raised = false;
+      for(auto& nodeName : order)
       {
-        if(key == "banner" && outgoing) outgoing.RaiseToTop();
-        nodes.at(key).view.RaiseToTop();
+        if(!raised && nodes.at(nodeName).spec.flow == Flow::Shelf)
+        {
+          motion.RaiseExits();
+          raised = true;
+        }
+        if(nodeName == "banner" && outgoing) outgoing.RaiseToTop();
+        nodes.at(nodeName).view.RaiseToTop();
       }
       drawOrder = std::move(order);
     }
+    motion.Play();
     if(waitForBanner)
     {
       auto banner = ImageView::DownCast(nodes.at("banner").view);
@@ -291,6 +359,17 @@ private:
       else
         BannerReady(banner);
     }
+    if(!key.empty() || resized)
+    {
+      peakMiB      = 0.;
+      peakRetiring = 0;
+      if(sampler.IsRunning()) sampler.Stop();
+      if((model.hud || csv.is_open()) && !model.help && IsTransitioning())
+      {
+        SampleTransition();
+        sampler.Start();
+      }
+    }
   }
   void Resize(Window, Window::WindowSize)
   {
@@ -298,25 +377,90 @@ private:
   }
   bool HoldInput()
   {
-    if(holding && model.inputTiles()) Dispatch("Menu");
+    if(holding && model.hasHoldAction()) Dispatch("Menu");
     holding = false;
+    return false;
+  }
+  bool HoldPlay()
+  {
+    if(playPending && model.gameBarAvailable()) Dispatch("F6");
+    playPending = false;
+    return false;
+  }
+  bool HoldChannel()
+  {
+    if(channelPending) Dispatch("ChannelList");
+    channelPending = false;
     return false;
   }
   void Key(Window, KeyEvent ev)
   {
     std::string key = ev.GetKeyName().CStr();
-    // Only source tiles have a long-press action. Defer their short press to key-up.
+    if(measurement.active())
+    {
+      if((key == "q" || key == "Q" || key == "Escape") && app) app.Quit();
+      return;
+    }
+    const bool play = key == "XF86AudioPlay" || key == "XF86AudioPlayPause" || key == "PlayPause";
+    if(play)
+    {
+      if(ev.GetState() == KeyEvent::DOWN && !playDown)
+      {
+        playDown = true;
+        playPending = model.gameBarAvailable();
+        if(playPending) playHold.Start();
+      }
+      else if(ev.GetState() == KeyEvent::UP)
+      {
+        playHold.Stop();
+        playPending = playDown = false;
+      }
+      return;
+    }
+    if(ev.GetState() == KeyEvent::DOWN && playPending)
+    {
+      playPending = false;
+      playHold.Stop();
+    }
+    // The channel rocker has a separate threshold from the Select hold.
+    if(key == "F3" || key == "XF86Guide" || key == "Guide")
+    {
+      if(ev.GetState() == KeyEvent::DOWN && !channelDown)
+      {
+        if(holding)
+        {
+          holding = false;
+          hold.Stop();
+        }
+        channelDown = true;
+        channelPending = model.channelAvailable();
+        if(channelPending) channelHold.Start();
+      }
+      else if(ev.GetState() == KeyEvent::UP)
+      {
+        channelHold.Stop();
+        if(channelPending) Dispatch("Guide");
+        channelPending = channelDown = false;
+      }
+      return;
+    }
+    if(ev.GetState() == KeyEvent::DOWN && channelPending)
+    {
+      channelPending = false;
+      channelHold.Stop();
+    }
+    // Defer selection to key-up on tiles with a separate hold action.
     const bool select = key == "Return" || key == "KP_Enter" || key == "space";
     if(select && ev.GetState() == KeyEvent::UP)
     {
-      if(holding && model.inputTiles()) Dispatch(key);
+      if(holding && model.hasHoldAction()) Dispatch(key);
       hold.Stop();
       holding = selectDown = false;
       return;
     }
     if(ev.GetState() != KeyEvent::DOWN) return;
     if(select && selectDown) return;
-    if(select && model.inputTiles())
+    if(select && model.hasHoldAction())
     {
       holding = selectDown = true;
       hold.Start();
@@ -358,17 +502,19 @@ private:
 public:
   bool IsTransitioning() const
   {
-    return bool(outgoing);
+    return bool(outgoing) || motion.Running();
   }
-  Stats Probe()
+  Stats Probe(bool withRss = true)
   {
     Stats out;
-    out.rssMiB = rssMiB();
-    std::unordered_set<const void*> unique;
-    auto                            count = [&](View view, Kind kind)
+    if(withRss) readProcessMemory(out);
+    TextureBudget unique;
+    auto count = [&](View view, Kind kind, Layer layer)
     {
       if(kind != Kind::Image && kind != Kind::Gradient) return;
       ++out.total;
+      const auto status = kind == Kind::Image ? ImageView::DownCast(view).GetLoadingStatus() : Ui::Visual::ResourceStatus::READY;
+      if(status == Ui::Visual::ResourceStatus::FAILED) ++out.failed;
       bool bound = false;
       for(uint32_t j = 0; j < view.GetRendererCount(); ++j)
       {
@@ -381,26 +527,45 @@ public:
           auto t = textures.GetTexture(i);
           if(!t) continue;
           bound = true;
-          if(unique.insert(t.GetObjectPtr()).second)
-          {
-            out.pixelMiB += double(t.GetWidth()) * t.GetHeight() * Pixel::GetBytesPerPixel(t.GetPixelFormat()) / 1048576.;
-            ++out.textures;
-          }
+          unique.add(t.GetObjectPtr(), double(t.GetWidth()) * t.GetHeight() * Pixel::GetBytesPerPixel(t.GetPixelFormat()), layer);
         }
       }
-      if(bound && (kind == Kind::Gradient || ImageView::DownCast(view).GetLoadingStatus() == Ui::Visual::ResourceStatus::READY)) ++out.ready;
+      if(bound && status == Ui::Visual::ResourceStatus::READY) ++out.ready;
     };
-    for(auto& [key, n] : nodes) count(n.view, n.spec.kind);
-    if(outgoing) count(outgoing, Kind::Image);
-    out.pending = out.total - out.ready;
+    for(auto& [key, n] : nodes)
+    {
+      const bool warm = n.spec.flow == Flow::Prefetch;
+      const bool stress = model.all && key.rfind("load", 0) == 0;
+      const auto layer = warm ? Layer::Prefetch : stress ? Layer::LoadAll : n.spec.covered ? Layer::Covered : Layer::Front;
+      count(n.view, n.spec.kind, layer);
+      if(layer == Layer::Prefetch && n.spec.kind == Kind::Image) ++out.prefetched;
+      if(layer == Layer::Covered && n.spec.kind == Kind::Image) ++out.coveredImages;
+    }
+    const int active = out.total;
+    for(const auto& n : motion.Exiting()) count(n.view, n.spec.kind, Layer::Retiring);
+    if(outgoing) count(outgoing, Kind::Image, Layer::Retiring);
+    unique.summarize(out);
+    out.retiring     = out.total - active;
+    out.pending      = out.total - out.ready - out.failed;
+    out.peakMiB      = std::max(out.pixelMiB, peakMiB);
+    out.peakRetiring = std::max(out.retiring, peakRetiring);
     return out;
   }
 
 private:
+  bool SampleTransition()
+  {
+    if(model.help || (!model.hud && !csv.is_open())) return false;
+    const auto sample = Probe(false);
+    peakMiB           = sample.peakMiB;
+    peakRetiring      = sample.peakRetiring;
+    return IsTransitioning();
+  }
   bool Tick()
   {
     // Keep the tour cursor and skip samples while the guide is on screen.
     if(model.help) return true;
+    if(model.advanceUsb(300)) Render();
     if(!model.slideshow)
       slideTicks = 0;
     else if(++slideTicks >= 17)
@@ -409,16 +574,28 @@ private:
       if(model.advanceSlide()) Render();
     }
     last = Probe();
-    if(csv.is_open()) csv << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count() << ',' << cursor << ',' << model.state() << ',' << (model.gradients ? "linear" : "raster") << ',' << (model.all ? "all" : model.preload ? "preload"
-                                                                                                                                                                                                                                                         : "visible")
-                          << ',' << (model.fit ? "fit" : "original") << ',' << last.ready << ',' << last.total << ',' << last.textures << ',' << last.pixelMiB << ',' << last.rssMiB << std::endl;
+    if(csv.is_open())
+    {
+      const auto  preview   = nodes.find("epgPreview");
+      const bool  inGuide   = preview != nodes.end();
+      const char* residency = model.all ? "all" : model.preload ? "preload" : "visible";
+      const char* sizing    = model.fit ? "fit" : model.fitGuide ? "guide" : "original";
+      csv << std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count()
+          << ',' << cursor << ',' << model.state() << ',' << (model.gradients ? "linear" : "raster") << ',' << residency
+          << ',' << sizing << ',' << last.ready << ',' << last.total << ',' << last.textures << ',' << last.pixelMiB << ',' << last.rssMiB
+          << ',' << model.motion << ',' << (model.immediate || !model.motion ? "immediate" : "after_scroll") << ',' << last.prefetched
+          << ',' << last.retiring << ',' << last.failed << ',' << IsTransitioning() << ',' << last.peakMiB << ',' << last.peakRetiring
+          << ',' << (inGuide ? model.option : -1) << ',' << (inGuide ? model.slot : -1)
+          << ',' << (inGuide ? preview->second.spec.desiredW : 0) << ',' << (inGuide ? preview->second.spec.desiredH : 0)
+          << ',' << last.coveredImages << ',' << last.frontMiB << ',' << last.coveredMiB << ',' << last.sharedMiB
+          << ',' << last.prefetchMiB << ',' << last.retiringMiB << ',' << last.loadAllMiB << ',' << last.hwmMiB << std::endl;
+    }
     if(running && ++delay >= 4)
     {
       delay = 0;
       if(cursor < tour().size())
       {
-        model.key(tour()[cursor++]);
-        Render();
+        Dispatch(tour()[cursor++]);
       }
       else
       {
@@ -437,14 +614,24 @@ private:
   Model                       model;
   Window                      window;
   Timer                       timer;
+  Timer                       playHold;
+  bool                        playDown = false, playPending = false;
+  Timer                       channelHold;
+  bool                        channelDown = false, channelPending = false;
   Timer                       hold;
-  int                         slideTicks = 0;
+  Timer                       sampler;
+  double                      peakMiB      = 0.;
+  int                         peakRetiring = 0;
+  int                         slideTicks   = 0;
   bool                        holding = false, selectDown = false;
   View                        outgoing;
   Animation                   crossfade;
+  HomeMotion                  motion;
   std::ofstream               csv;
   Clock::time_point           start;
   Stats                       last;
+  Measurement                 measurement;
+  bool                        measurementFinished = false;
   std::map<std::string, Node> nodes;
   std::vector<std::string>    drawOrder;
   float                       scale = 0, previousX = 0, previousY = 0;

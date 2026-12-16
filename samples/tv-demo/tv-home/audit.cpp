@@ -9,6 +9,7 @@
 #include <iostream>
 #include <stdexcept>
 #include "home-model.h"
+#include "home-measurement.h"
 namespace TvHome
 {
 namespace
@@ -17,9 +18,256 @@ void require(bool ok, const string& msg)
 {
   if(!ok) throw std::runtime_error(msg);
 }
+
+auto checkedKeys(Model& m, const Library& lib)
+{
+  return [&](std::initializer_list<const char*> seq)
+  {
+    for(auto k : seq)
+    {
+      require(m.key(k), string("unexpected quit on ") + k);
+      std::set<string> seen;
+      for(const auto& n : m.scene())
+      {
+        require(seen.insert(n.key).second, "duplicate node " + n.key);
+        require(n.w > 0 && n.h > 0, "invalid dimensions " + n.key);
+        if(n.kind == Kind::Image) require(bool(std::ifstream(lib.imagePath(n.content))), "missing " + n.content);
+      }
+    }
+  };
+}
+
+void checkChannelsAndApps(const Library& lib)
+{
+  using Page = AppPopup::Page;
+  using Task = AppPopup::Task;
+  Model m(lib);
+  auto keys = checkedKeys(m, lib);
+
+  keys({"F3", "Return"});
+  const int first = m.dialog;
+  require(m.panel == Panel::Guide && m.playing && first == m.programme(0, 0), "guide key");
+  keys({"F4", "Down", "F2", "Left", "Down", "Escape"});
+  require(m.channelMenu.category == -1 && m.channelMenu.group == 0 && m.channelMenu.focus == 1, "cancel category without changing focus");
+  keys({"Left", "Down", "Return"});
+  require(m.channelMenu.open && m.channelRows() == std::vector<int>{1} && m.dialog == first && m.viewer().lastMedia == first, "favourite without tuning");
+  keys({"Left", "Down", "Return", "Return", "Left", "Up", "Return"});
+  require(m.channelRows().empty() && m.channelMenu.hidden.count(1), "hidden favourite");
+  keys({"Left", "Up", "Return", "Return", "Page_Up"});
+  require(m.playing && !m.channelMenu.open && m.dialog == m.programme(2, 0), "channel up skips hidden");
+  keys({"Page_Down", "Escape", "Escape"});
+  require(m.dialog < 0 && m.viewer().lastMedia == first && m.panel == Panel::None, "return to home from guide");
+  keys({"Return", "F4", "Down", "Escape"});
+  require(m.playing && m.dialog == first && !m.channelMenu.open, "cancel channel change");
+  keys({"F4", "Left", "Down", "Down", "Return", "Down", "Return", "Left", "Up", "Return", "Return"});
+  require(m.playing && m.channelMenu.hidden.empty() && m.dialog == m.programme(1, 0), "restore and tune favourite");
+  keys({"F3", "Down", "Escape"});
+  require(m.playing && m.dialog == m.programme(1, 0), "back from guide restores broadcast");
+  keys({"F3", "Down", "Return", "Escape", "Escape"});
+  require(m.playing && m.dialog == m.programme(2, 0), "guide restored stale broadcast");
+
+  keys({"Home", "Down", "Right", "Right", "Return", "Home", "Down", "F2", "Up", "Return"});
+  const auto original = m.appOrder;
+  require(m.sorting == SortStep::Preview && m.sortedApps[0] == 2 && m.sortedApps[1] == 0 && m.appUses[2] == 1, "stable usage preview");
+  keys({"Right", "Return"});
+  require(m.editing && m.sorting == SortStep::Button && m.appOrder == original && m.draftApps == original, "undo usage sort");
+  keys({"Return", "Return"});
+  require(!m.editing && m.appOrder[0] == 2 && m.appOrder[1] == 0, "commit usage sort");
+  keys({"Home", "Down", "F2", "Down", "Return", "Home", "Down", "F2", "Up", "Return", "Return"});
+  require(m.visibleApps == Model::AppCount - 1 && m.appOrder.back() == 2, "usage sort restored hidden app");
+
+  auto appsTab = [&]
+  { keys({"Home", "Up", "Up", "Right", "Right", "Right", "Right", "Right", "Return"}); };
+  appsTab();
+  keys({"Return"});
+  const int id = m.dialog;
+  require(m.installed.count(id) && m.hasHoldAction(), "installed app detail");
+  keys({"Down", "Return", "0", "0", "0", "0"});
+  require(m.appPopup.page == Page::Pin && m.appPopup.error && m.appPopup.input.empty() && !m.lockedApps.count(id), "rejected PIN");
+  keys({"Return", "Right", "Return", "Right", "Return", "Left", "Left", "Down", "Return"});
+  require(m.appPopup.page == Page::Closed && m.lockedApps.count(id), "lock with on-screen digits");
+  keys({"F2", "Down", "Return", "Right", "Return"});
+  require(m.appPopup.page == Page::Menu && m.updates.count(id), "cancel reinstall");
+  keys({"Return", "Return"});
+  require(m.appPopup.page == Page::Pin && m.appPopup.task == Task::Reinstall, "reinstall authentication");
+  keys({"1", "2", "3", "4"});
+  require(m.appPopup.page == Page::Done && !m.updates.count(id) && m.lockedApps.count(id), "reinstall state");
+  keys({"Return", "Return", "0", "0", "0", "0"});
+  require(m.appPopup.error && !m.playing && m.appPopup.task == Task::Launch, "failed PIN launched app");
+  keys({"1", "0", "BackSpace", "2", "3", "4"});
+  require(m.playing && m.viewer().lastMedia == id, "launch with PIN correction");
+  keys({"Home", "Return"});
+  require(!m.playing && m.appPopup.page == Page::Pin && m.appPopup.task == Task::Resume, "resume needs PIN");
+  keys({"Escape", "Return", "1", "2", "3", "4"});
+  require(m.playing && m.dialog == id, "resume after PIN");
+  const int shortcut = m.shortcutId(id);
+  keys({"Home", "Down"});
+  for(int i = 0; i < m.visibleApps && m.appOrder[m.col] != shortcut; ++i) keys({"Right"});
+  if(shortcut >= 0 && m.col < m.visibleApps)
+  {
+    const auto uses = m.appUses[shortcut];
+    keys({"Return"});
+    require(m.appPopup.page == Page::Pin && m.appPopup.task == Task::Shortcut && m.appUses[shortcut] == uses, "shortcut bypassed PIN");
+    keys({"1", "2", "3", "4"});
+    require(m.app == shortcut && m.appUses[shortcut] == uses + 1, "shortcut authenticated");
+  }
+  appsTab();
+  keys({"Menu", "Return", "1", "2", "3", "4"});
+  require(!m.lockedApps.count(id) && m.dialog < 0, "unlock from shelf");
+  for(size_t r = 0; r < m.rails().size(); ++r) keys({"Down"});
+  keys({"Return", "F2"});
+  require(m.panel == Panel::Manage && m.appPopup.page == Page::Menu && m.appPopup.id == id, "installed app management");
+  keys({"Return", "1", "2", "3", "4", "Return", "Right", "Return"});
+  require(m.appPopup.page == Page::Pin && m.appPopup.task == Task::Remove, "delete needs PIN");
+  keys({"Escape", "Return", "1", "2", "3", "4"});
+  require(!m.installed.count(id) && !m.lockedApps.count(id) && m.viewer().lastMedia != id, "remove clears lock and resume");
+  std::cout << "PASS: channel list, guide return, favourites, usage sort, app PIN and reinstall\n";
+}
+
+void checkMediaFlows(const Library& lib)
+{
+  using Page = MultiView::Page;
+  Model m(lib);
+  auto keys = checkedKeys(m, lib);
+  auto present = [&](const string& key)
+  {
+    for(const auto& e : m.scene())
+      if(e.key == key) return true;
+    return false;
+  };
+  keys({"Up", "Up", "Left", "Left", "Return", "Right", "Return", "Home"});
+  require(m.viewer().lastInput == 1, "HDMI before channel search");
+  keys({"Up", "Up", "Left", "Left", "Left", "Return", "m", "u", "s", "e", "F2", "Return"});
+  const int live = m.programme(4, 0);
+  require(m.playing && m.dialog == live && m.viewer().lastMedia == live && m.viewer().lastInput < 0, "tune from search");
+  keys({"F4", "Down", "Escape", "F3"});
+  require(m.panel == Panel::Guide, "guide from search broadcast");
+  keys({"Escape"});
+  require(m.playing && m.dialog == live && m.panel == Panel::Search, "return to search broadcast");
+  keys({"Escape"});
+  require(m.search.query() == "muse" && m.search.result == 0 && m.dialog < 0, "search result focus");
+  keys({"Return", "Home", "Return"});
+  require(m.dialog == live && m.playing, "resume broadcast from search");
+
+  keys({"Home", "Up", "Up", "Left", "Return", "Up", "Up", "Left", "Return"});
+  require(m.multi.page == Page::Pick && !present("mv1Image"), "quick multi view");
+  keys({"Right", "Return"});
+  require(m.multi.sources[0] == 0 && m.multi.sources[1] == 2 && present("mv1Image"), "split sources");
+  keys({"Return", "Return"});
+  require(m.multi.full && !present("mv0Image") && present("mv1Image"), "maximize hides other pane");
+  keys({"Escape", "Return", "Right", "Return", "Right", "Return", "Right", "Return"});
+  require(m.multi.layout == MultiView::Layout::Inset && m.multi.size == 1 && m.multi.corner == 1, "PIP geometry");
+  keys({"Right", "Return"});
+  require(m.multi.inset == 0 && m.multi.focus == 1, "swap while keeping the selected source");
+  keys({"Escape", "Down", "Left", "Return"});
+  require(m.multi.sources[1] == 1 && m.multi.focus == 1, "switch focused source");
+  keys({"Return", "Right", "Right", "Right", "Right", "Right", "Right", "Return"});
+  require(m.multi.sources[1] < 0 && !present("mv1Image"), "remove pane");
+  keys({"Return", "Escape"});
+  require(m.multi.page == Page::Watch && m.multi.sources[1] < 0, "cancel re-adding a pane");
+  keys({"Return", "Return", "F5"});
+  require(!m.multi.active() && m.panel == Panel::Settings && m.settings.button == -1, "restore quick settings");
+  keys({"Home", "Up", "Up", "Left", "Left", "Return", "Down", "Down", "Down", "Return"});
+  require(m.multi.page == Page::Approve && !present("mv1Image"), "approval before phone image");
+  keys({"Right", "Return"});
+  require(!m.multi.active() && m.inputTiles() && m.option == MultiView::Phone, "deny sharing");
+  keys({"Return", "Return"});
+  require(m.multi.sources[1] == MultiView::Phone && present("mv1Image"), "allow sharing");
+  keys({"Escape", "Up", "Return", "Up", "Right", "Return", "Down"});
+  require(m.devices.page == InputPage::UsbList && m.viewer().usb.filter == 1, "photo filter");
+  if(m.usbItems().empty()) return;
+  keys({"F2", "Return", "Escape"});
+  require(m.viewer().photos.empty() && m.transfer.marked.empty(), "discard pending transfer");
+  keys({"Up", "Right", "Right", "Right", "Right", "Return", "Return"});
+  require(m.transfer.marked.size() == 1, "start transfer using remote");
+  const bool pair = m.usbItems().size() > 1;
+  if(pair) keys({"Right", "Return"});
+  const size_t count = pair ? 2 : 1;
+  keys({"Up", "Return"});
+  require(m.transfer.page == Transfer::Page::Sent && m.viewer().photos.size() == count, "transfer selections");
+  keys({"Return", "Return", "Up", "Down", "Right", "Escape"});
+  require(m.panel == Panel::Gallery && m.viewer().mats.empty(), "cancel mat");
+  keys({"Up", "Down", "Right", "Return"});
+  const int first = m.gallery.at(0);
+  require(m.artMat(first).style == 2 && m.artMat(first).colour == 1, "save mat");
+  keys({"Right", "Escape"});
+  require(m.panel == Panel::ArtLibrary && m.option == int(pair), "restore selected photo");
+  keys({"Escape", "F2", "Return", "F2"});
+  require(m.transfer.page == Transfer::Page::Sent && !m.transfer.added && m.viewer().photos.size() == count, "no duplicate import");
+  keys({"Escape", "Home", "Up", "Up", "Right", "Return", "Down", "Right", "Right", "Right", "Return"});
+  require(m.collection == Collection::Photos && m.gallery == m.viewer().photos, "my photos");
+  keys({"F2", "Up"});
+  require(!m.advanceSlide() && m.option == 0 && m.matDraft.style == 2, "pause slide during mat edit");
+  keys({"Escape"});
+  if(pair) require(m.advanceSlide() && m.option == 1, "resume slideshow");
+  keys({"Home", "Up", "Up", "Right", "Return", "Down", "Return"});
+  require(m.panel == Panel::Gallery && m.gallery == std::vector<int>{m.viewer().photos.back()}, "resume most recent artwork");
+  keys({"Escape", "Right", "Right", "Right", "Right", "Return"});
+  require(m.collection == Collection::History && m.gallery.size() == count &&
+          m.gallery.front() == m.viewer().photos.back(), "recent art is unique and newest first");
+  keys({"Home", "Up", "Up", "Right", "Return"});
+  const auto viewed = m.viewer().history;
+  keys({"Return", "Down", "Return", "Escape"});
+  require(m.viewer().history == viewed, "preview did not create viewing history");
+  keys({"Home"});
+  m.profiles.active = -1;
+  require(m.viewer().history.empty() && m.viewer().photos.empty() && !m.artMat(first).style, "private art state");
+  std::cout << "PASS: search resume, multi view, device approval, USB transfer, art history and mats\n";
+}
+void checkTvControls(const Library& lib)
+{
+  // An object shared between a covered row and the front must not count twice.
+  int handles[3]{};
+  TextureBudget budget;
+  budget.add(handles, 1048576, Layer::Front);
+  budget.add(handles, 1048576, Layer::Covered);
+  budget.add(handles, 1048576, Layer::Prefetch);
+  budget.add(handles + 1, 524288, Layer::Covered);
+  budget.add(handles + 1, 524288, Layer::Covered);
+  budget.add(handles + 2, 262144, Layer::Retiring);
+  Stats s;
+  budget.summarize(s);
+  require(s.textures == 3 && s.sharedMiB == 1. && s.frontMiB == 0 && s.coveredMiB == .5 &&
+          s.retiringMiB == .25 && s.pixelMiB == 1.75, "texture handle classification");
+
+  Model m(lib);
+  auto keys = checkedKeys(m, lib);
+  const auto n = m.rails().size();
+  for(size_t i = 0; i < n + 2; ++i) keys({"Down"});
+  require(m.row == Model::MediaOptions, "reach media options");
+  keys({"Return", "Down", "Return", "Escape", "Right", "Return", "Return", "Down", "Return", "Escape"});
+  require(m.viewer().preferredService == 0 && m.rails().size() == n + 1 && m.rails().back().size() == 2, "selected providers");
+  keys({"Right", "Return"});
+  require(m.panel == Panel::Saved, "watch later");
+  keys({"Escape", "Right", "Return", "Return", "Escape"});
+  require(!m.parental, "cancel parental change");
+  keys({"Return", "1", "2", "3", "4", "Escape", "Right", "Return", "Return", "Escape", "Up", "Return"});
+  require(m.viewer().previewSound && m.parental && m.appPopup.task == AppPopup::Task::Card && m.dialog < 0, "card PIN");
+  keys({"1", "2", "3", "4"});
+  require(m.dialog == m.current(), "card after PIN");
+  keys({"Home"});
+  m.profiles.active = -1;
+  require(!m.viewer().previewSound && m.viewer().preferredService == -1 && m.rails().size() == n, "profile media isolation");
+  keys({"Up", "Up", "Left", "Left", "Return", "Down", "Return", "F6"});
+  require(m.gameSource() && !m.gameBar.open, "game mode off");
+  keys({"Home", "Up", "Up", "Left", "Return", "Right", "Return", "Right", "Return",
+        "Home", "Up", "Up", "Left", "Left", "Return", "Down", "Return", "F6", "Return", "Right"});
+  require(m.gameBar.open && m.gameBar.genre == 1 && m.gameBar.focus == 2, "skip PC-only option on console");
+  keys({"Escape"});
+  require(m.devices.page == InputPage::Preview && m.option == 2 && !m.gameBar.open, "resume HDMI");
+  keys({"Escape", "Right", "Return", "F6", "Right", "Return"});
+  require(m.option == 3 && m.gameBar.open && m.gameBar.ratio == 1, "PC screen ratio");
+  keys({"Home", "F6"});
+  require(!m.gameBar.open, "no game bar on Home");
+  std::cout << "PASS: media options, HDMI game bar, shared and covered textures\n";
+}
+
 } //namespace
 void exercise(const Library& lib)
 {
+  checkChannelsAndApps(lib);
+  checkMediaFlows(lib);
+  checkTvControls(lib);
   Model m(lib);
   auto  check = [&]
   {
@@ -30,7 +278,7 @@ void exercise(const Library& lib)
       if(n.kind == Kind::Image) require(bool(std::ifstream(lib.imagePath(n.content))), "missing " + n.content);
       require(n.w > 0 && n.h > 0, "invalid geometry");
       if(n.key.find("Ring") != string::npos)
-        require(n.x >= 0 && n.y >= 0 && n.x + n.w <= 1920 && n.y + n.h <= 1080, "focus clipped " + n.key);
+        require(n.drawX() >= 0 && n.drawY() >= 0 && n.drawX() + n.w * n.zoom <= 1920 && n.drawY() + n.h * n.zoom <= 1080, "focus clipped " + n.key);
       if(n.key == "banner" && (m.row >= Model::FirstShelf || (m.row == Model::Featured && m.col > 0)))
       {
         const auto& card   = lib.get(m.current());
@@ -51,7 +299,12 @@ void exercise(const Library& lib)
       if(e.key == key) return e;
     throw std::runtime_error("missing node " + key);
   };
-  navigate({"Down"});
+  navigate({"d"});
+  const auto focused = node("card0.0");
+  navigate({"t"});
+  const auto plain = node("card0.0");
+  require(focused.zoom > 1 && plain.zoom == 1 && focused.desiredW == plain.desiredW && focused.desiredH == plain.desiredH, "focus changed decode size");
+  navigate({"t", "d", "Down"});
   auto plate = node("app0Base");
   require(plate.w == plate.h && plate.radius == plate.w / 2 && plate.squareness > 0 && plate.squareness < 1, "app mask");
   require(node("app0Ring").squareness == plate.squareness && node("app0Inset").squareness == plate.squareness, "app focus mask");
@@ -103,6 +356,12 @@ void exercise(const Library& lib)
       navigate({"Right", "Right", "Return", "Return", "Escape", "Up"});
       require(m.row == int(rows.size()) && m.gamePreference == 1, "game preference");
     }
+    else if(t == ForYou)
+    {
+      require(m.row == Model::MediaOptions, "media footer");
+      navigate({"Up"});
+      require(m.row == int(rows.size()), "media footer up");
+    }
     else
       require(m.row == static_cast<int>(rows.size()), "bottom edge");
   }
@@ -111,19 +370,19 @@ void exercise(const Library& lib)
   navigate({"Home"});
   const auto savedId = m.current();
   navigate({"Return", "Return", "Escape"});
-  require(m.saved.count(savedId), "save");
+  require(m.viewer().saved.count(savedId), "save");
   navigate({"Up", "Up"});
   for(int i = 0; i < SectionCount; ++i) m.key("Right");
   navigate({"Return", "Return"});
   require(m.panel == Panel::Saved && m.dialog == savedId, "saved item");
   navigate({"Return"});
-  require(m.saved.empty() && m.dialog < 0, "unsave");
+  require(m.viewer().saved.empty() && m.dialog < 0, "unsave");
   navigate({"Home", "Up", "Up", "Left", "Left", "Left", "Return"});
   require(m.panel == Panel::Search && m.options().size() > lib.titles.size(), "search");
   navigate({"Return", "Down", "Down", "Return"});
   require(m.search.query() == "가" && m.search.matches("가을의 온도"), "Hangul keyboard");
-  navigate({"BackSpace", "BackSpace", "b", "p", "q"});
-  require(m.search.query() == "bpq" && !m.preload, "search shortcut conflict");
+  navigate({"BackSpace", "BackSpace", "b", "p", "q", "t", "r", "e"});
+  require(m.search.query() == "bpqtre" && !m.fitGuide && !m.preload && m.motion && !m.immediate, "search shortcut conflict");
   navigate({"Delete", "F2", "Return"});
   require(m.dialog >= 0, "search result");
   navigate({"Escape", "Escape", "Escape", "Right", "Return", "Right", "Return"});
@@ -152,18 +411,38 @@ void exercise(const Library& lib)
   if(m.gallery.size() > 1)
   {
     navigate({"Down", "Return"});
-    require(m.recent == m.gallery[1], "related art");
+    require(m.option == 1 && node("artPreview").id == m.large(m.gallery[1]), "related art");
     navigate({"Escape", "Return"});
   }
   navigate({"Return", "Return"});
-  require(m.panel == Panel::Gallery && m.favourites.count(m.recent), "art viewer");
+  require(m.panel == Panel::Gallery && !m.viewer().history.empty() && m.viewer().favourites.count(m.viewer().history.front()), "art viewer");
   navigate({"F2"});
   if(m.gallery.size() > 1) require(m.advanceSlide() && m.option == 1, "slideshow");
   navigate({"Home", "Up", "Up", "Right", "Right", "Return", "Down", "Return", "Down", "Right", "Return"});
-  require(m.panel == Panel::Guide && m.reservations.count(5), "guide reservation");
-  navigate({"Return", "Left", "Return"});
+  require(m.panel == Panel::Guide && m.reservations.empty() && node("confirmActionLabel").content == "시청 예약", "guide confirmation");
+  navigate({"Right", "Return", "F2"});
+  require(m.guidePopup == GuidePopup::Details && m.reservations.empty(), "guide cancellation and long press");
+  navigate({"Escape", "Return", "Return"});
+  require(m.reservations.count(5) && m.option == 1 && m.slot == 1, "guide reservation");
+  const auto full = node("epgPreview");
+  bool shared = false;
+  for(const auto& e : m.scene())
+    if(e.key != full.key && e.kind == Kind::Image && e.content == full.content) shared = true;
+  navigate({"e"});
+  const auto fitted = node("epgPreview");
+  require(fitted.desiredW == (shared ? full.desiredW : std::min(full.desiredW, 438)) &&
+          fitted.desiredH == (shared ? full.desiredH : std::min(full.desiredH, 246)), "preview sizing");
+  navigate({"c"});
+  require(node("epgPreview").desiredW == full.desiredW && node("epgPreview").desiredH == full.desiredH, "shared guide request");
+  navigate({"d"});
+  require(node("epgPreview").desiredW == std::min(full.desiredW, 438), "fit takes priority");
+  navigate({"d", "c", "e", "Return", "Escape"});
+  require(m.reservations.count(5) && m.option == 1 && m.slot == 1, "cancel removal of reservation");
+  navigate({"Return", "Return", "Left", "F2", "Return"});
+  require(m.dialog < 0 && m.viewer().lastInput == 1 && !m.playing, "details started playback");
+  navigate({"Return"});
   require(m.reservations.empty() && m.playing && m.dialog == m.programme(1, 0), "guide preview");
-  require(m.lastMedia == m.dialog && m.lastInput < 0, "live programme replaces input");
+  require(m.viewer().lastMedia == m.dialog && m.viewer().lastInput < 0, "live programme replaces input");
   navigate({"Escape", "Escape", "Right", "Right", "Right", "Return"});
   require(m.tab == Live && m.row == Model::Featured && m.filter == 2, "genre selection");
   navigate({"Right"});
@@ -195,10 +474,29 @@ void exercise(const Library& lib)
   for(int i = 0; i < Model::AppCount; ++i) m.key("Right");
   navigate({"Return", "Return", "Right", "Escape"});
   require(!m.editing && m.appOrder[0] == 0, "cancel edit");
-  navigate({"Home", "Up", "Up", "Left", "Left", "Left", "Left", "Return", "Down", "Return", "Return", "Right", "Return"});
+  navigate({"Home", "Up", "Up", "Left", "Left", "Left", "Left", "Return", "Down", "Down", "Right", "Return", "Return", "Right", "Return"});
   require(!m.editing && m.appOrder[0] == 1 && m.appOrder[1] == 0, "move app");
   navigate({"Return"});
   require(m.app == 0, "launch reordered app");
+  const auto installedBefore = m.installed;
+  const auto ordered = m.appOrder;
+  navigate({"Home", "Down", "Menu", "Down", "Escape"});
+  require(m.visibleApps == Model::AppCount && m.appOrder == ordered && m.col == 0, "cancel hide");
+  navigate({"F2", "Down", "Return"});
+  require(m.visibleApps == Model::AppCount - 1 && m.appOrder.back() == ordered.front() && m.installed == installedBefore, "hide without uninstall");
+  navigate({"Return", "Down", "Up", "Return"});
+  require(m.visibleApps == Model::AppCount && m.appOrder.back() == ordered.front(), "restore hidden app");
+  for(int i = 0; i < Model::AppCount; ++i) navigate({"Home", "Down", "F2", "Down", "Return"});
+  require(m.visibleApps == 0 && m.col == 0 && !m.hasHoldAction(), "empty app strip");
+  navigate({"Return", "Right", "Up", "Return"});
+  require(m.visibleApps == 1 && m.appOrder[0] == ordered.back() && m.hasHoldAction(), "restore when all hidden");
+  for(int i = 1; i < Model::AppCount; ++i)
+  {
+    navigate({"Home", "Down"});
+    for(int j = 0; j < i; ++j) m.key("Right");
+    navigate({"Return", "Down", "Up", "Return"});
+  }
+  require(m.visibleApps == Model::AppCount && std::set<int>(m.appOrder.begin(), m.appOrder.end()).size() == Model::AppCount, "lost app");
   navigate({"Home", "Up", "Up", "Left"});
   require(m.panel == Panel::Settings && m.settings.page == SettingsPage::Preview, "preview settings on focus");
   require(node("alerts").y < node("control0").y && node("editSettings").x > node("alerts").x, "settings header");
@@ -229,7 +527,15 @@ void exercise(const Library& lib)
   require(m.settings.value(2) == "AI 최적화" && m.settings.page == SettingsPage::All && m.settings.item == 0, "picture mode in all settings");
   navigate({"Left", "Down", "Right", "Return", "Down", "Down", "Return"});
   require(m.settings.value(3) == "AI 축구 모드 프로" && m.settings.category == 1, "sound mode in all settings");
-  navigate({"Escape", "Up", "Up", "Return", "Return", "F2", "Return"});
+  navigate({"Left", "Down", "Right", "Down", "Return", "Down", "Return", "Right", "Return"});
+  require(m.settings.page == SettingsPage::Bluetooth && m.settings.connected < 0, "cancel Bluetooth connection");
+  navigate({"Return", "Return"});
+  require(m.settings.connected == 1 && node("bt1Status").content == "연결됨", "pair Bluetooth");
+  navigate({"Return", "Escape"});
+  require(m.settings.connected == 1 && m.settings.device == 1, "keep Bluetooth connection");
+  navigate({"Return", "Return", "Escape"});
+  require(m.settings.connected < 0 && m.settings.page == SettingsPage::All && m.settings.item == 1, "disconnect Bluetooth");
+  navigate({"Escape", "Up", "Up", "Up", "Return", "Return", "F2", "Return"});
   require(m.settings.page == SettingsPage::Adjust && m.settings.origin == SettingsPage::Search && !m.settings.history.empty(), "search settings");
   navigate({"Escape", "BackSpace", "F2", "Delete"});
   require(m.settings.history.empty() && m.search.result == -1, "remove history");
@@ -261,11 +567,85 @@ void exercise(const Library& lib)
   for(const auto* close : {"F1", "Escape", "BackSpace", "Back"})
   {
     require(m.key("F1") && m.help, "open guide");
-    navigate({"Home", "Left", "Return", "g", "d", "c", "m", "p"});
+    navigate({"Home", "Left", "Return", "g", "d", "c", "m", "p", "t", "r", "e"});
+    require(m.motion && !m.immediate && !m.fitGuide, "guide changed settings");
     require(m.key(close) && !m.help, "close guide");
-    require(m.state() == detail && m.saved.empty() && m.gradients && m.fit && m.hud && m.preload && !m.all, "guide changed the underlying screen");
+    require(m.state() == detail && m.viewer().saved.empty() && m.gradients && m.fit && m.hud && m.preload && !m.all, "guide changed the underlying screen");
   }
-  std::cout << "PASS: six tabs, keyboard, device actions, settings, gallery, guide, games, services, app management, workload and F1\n";
+  // USB is reached through the source tile, a pinned shortcut and the resume card.
+  navigate({"Home", "Up", "Up", "Left", "Left", "Return", "Down", "Down", "Return"});
+  require(m.devices.page == InputPage::UsbList && m.option == UsbBrowser::Port, "USB source");
+  auto thumbnails = [&]
+  {
+    int n = 0;
+    for(const auto& e : m.scene())
+      if(e.key.find("usbItem") == 0 && e.kind == Kind::Image) ++n;
+    return n;
+  };
+  require(thumbnails() == std::min(int(lib.media.size()), 8), "USB visible window");
+  navigate({"Down", "Down", "Down", "Down", "Down"});
+  require(thumbnails() <= 8 && m.viewer().usb.cursor / 4 == (int(lib.media.size()) - 1) / 4, "USB last row");
+  const int cursor = m.viewer().usb.cursor;
+  navigate({"Return"});
+  require(thumbnails() == 0 && node("usbPreview").id == m.large(lib.media[cursor].id), "USB viewer kept thumbnails");
+  navigate({"Escape"});
+  require(m.viewer().usb.cursor == cursor, "USB cursor lost");
+  navigate({"Up", "Up", "Up", "Up", "Up", "Right", "Return", "Down", "Return"});
+  require(m.viewer().usb.filter == 1 && m.viewer().usb.paused, "photos start paused");
+  navigate({"Return", "F1"});
+  require(!m.advanceUsb(5000), "guide should pause USB");
+  navigate({"Escape"});
+  require(m.advanceUsb(5000) && !m.viewer().usb.paused, "USB automatic advance");
+  navigate({"Escape", "Up", "Up", "Right", "Return"});
+  if(!m.usbItems().empty())
+  {
+    navigate({"Down", "Return", "Return"});
+    require(!m.advanceUsb(1500) && m.viewer().usb.paused, "USB pause");
+    navigate({"Return", "Right", "Left", "Escape", "Up"});
+  }
+  navigate({"Left", "Left", "Return", "Right", "Right", "Right", "Right", "Return"});
+  auto orderedMedia = m.usbItems();
+  require(m.viewer().usb.sort == 1 && orderedMedia.at(m.viewer().usb.cursor).id == lib.media.front().id, "USB sort focus");
+  for(size_t i = 1; i < orderedMedia.size(); ++i)
+    require(m.itemTitle(orderedMedia[i - 1].id) <= m.itemTitle(orderedMedia[i].id), "USB title order");
+  navigate({"Down", "Escape"});
+  require(m.inputTiles() && m.option == UsbBrowser::Port, "back to USB tile");
+  navigate({"F2", "Return", "Home", "Down"});
+  for(int i = 0; i < m.visibleApps; ++i) m.key("Right");
+  navigate({"Return"});
+  require(m.devices.page == InputPage::UsbList && m.viewer().usb.sort == 1, "USB shortcut");
+  navigate({"Escape"});
+  require(m.panel == Panel::None && m.row == Model::Shortcuts, "return to pinned USB");
+  navigate({"Home", "Return"});
+  require(m.devices.page == InputPage::UsbList, "USB resume");
+
+  auto profiles = [&] { navigate({"Home", "Up", "Up", "Left", "Left", "Left", "Left", "Return"}); };
+  const auto before = m.viewer().favourites;
+  profiles();
+  navigate({"Right", "Return", "Return", "Delete", "F2"});
+  require(!m.profiles.error.empty() && m.enteringText(), "empty profile name");
+  navigate({"Return", "Down", "Down", "Return", "F2", "Up", "Right", "Down", "Return"});
+  require(m.viewer().label() == "가" && m.viewer().avatar == 2 && m.profiles.active == 1, "add Korean profile");
+  require(m.viewer().lastInput < 0 && m.viewer().favourites.empty() && m.viewer().usb.sort == 0, "profile isolation");
+  navigate({"Home", "Return", "Return", "Escape"});
+  require(m.viewer().saved.size() == 1, "new profile library");
+  profiles();
+  navigate({"Down", "Down", "Return", "Escape"});
+  require(m.panel == Panel::Profile && m.profiles.row == 2, "profile link back");
+  navigate({"Up", "Return", "Return", "Delete", "q", "b", "p", "F2", "Escape"});
+  require(m.viewer().label() == "가", "profile edit rollback");
+  navigate({"Return", "Return", "Delete", "q", "b", "p", "F2", "Return"});
+  require(m.viewer().label() == "qbp", "profile rename");
+  navigate({"Down", "Return", "Down", "Down", "Down", "Return", "Right", "Return"});
+  require(m.profiles.active == 1 && m.profiles.page == Profiles::Page::Edit, "cancel logout");
+  navigate({"Return", "Return"});
+  require(m.profiles.active < 0 && m.viewer().saved.empty(), "guest isolation");
+  navigate({"Return", "Escape", "Return", "Return"});
+  require(m.viewer().label() == "qbp" && m.viewer().saved.size() == 1, "sign in restores data");
+  navigate({"Left", "Return"});
+  require(m.panel == Panel::None && m.viewer().lastInput == UsbBrowser::Port &&
+          m.viewer().favourites == before && m.viewer().saved.empty(), "switch back to original profile");
+  std::cout << "PASS: profiles, USB browser, six tabs, keyboard, device actions, settings, gallery, guide, games, services, app management, workload and F1\n";
 }
 // This diagnostic exercises the real DALi adaptor decoder. No window, retained pool or GPU.
 void audit(const Library& lib, const string& file)

@@ -34,7 +34,7 @@ int DALI_EXPORT_API main(int argc, char** argv)
     TvHome::HomeController controller(library);
     application.InitSignal().Connect(&controller, &TvHome::HomeController::Init);
     application.MainLoop();
-    return 0;
+    return controller.MeasurementOk() ? 0 : 1;
   }
   catch(const std::exception& e)
   {

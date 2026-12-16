@@ -63,12 +63,50 @@ struct Screen
     e.fade = stops;
     elements.push_back(std::move(e));
   }
-  void focus(const string& id, float x, float y, float w, float h, float radius, unsigned color = white, float squareness = 0)
+  // All layers emitted in a tile's scope move around one common centre.
+  // A scope can end on a loop's continue (for instance a pinned input).
+  struct Tile
   {
-    box(id + "Ring", x - 10, y - 10, w + 20, h + 20, color, radius + 10, 1, squareness);
-    box(id + "Inset", x - 5, y - 5, w + 10, h + 10, ink, radius + 5, 1, squareness);
+    Scene& scene;
+    size_t first;
+    float  cx, cy, zoom;
+    ~Tile()
+    {
+      for(size_t i = first; i < scene.size(); ++i)
+      {
+        auto& e   = scene[i];
+        e.flow    = Flow::Shelf;
+        e.centerX = cx;
+        e.centerY = cy;
+        e.zoom    = zoom;
+      }
+    }
+  };
+  [[nodiscard]] Tile tile(bool hot, const string& id, float x, float y, float w, float h, float radius, unsigned color = white, float squareness = 0)
+  {
+    const auto first = elements.size();
+    if(hot)
+    {
+      box(id + "Glow", x - 13, y - 13, w + 26, h + 26, color == white ? 0xa6d6ff : color, radius + 13, .22f, squareness);
+      box(id + "Ring", x - 8, y - 8, w + 16, h + 16, color, radius + 8, 1, squareness);
+      box(id + "Inset", x - 4, y - 4, w + 8, h + 8, ink, radius + 4, 1, squareness);
+      for(size_t i = first; i < elements.size(); ++i) elements[i].focusFrame = true;
+    }
+    // Limit the enlargement to 8 logical pixels per side in narrow gutters.
+    return {elements, first, x + w * .5f, y + h * .5f, hot && m.motion ? 1.f + std::min(.085f, 16.f / w) : 1.f};
   }
-  void resource(string key, int id, float x, float y, float w, float h, float radius = 0, bool reserve = false)
+  void markShelf(size_t first, bool warm = false)
+  {
+    for(size_t i = first; i < elements.size(); ++i)
+      elements[i].flow = warm ? Flow::Prefetch : Flow::Shelf;
+  }
+  enum class Sizing
+  {
+    Default,
+    Original,
+    Fit
+  };
+  void resource(string key, int id, float x, float y, float w, float h, float radius = 0, Sizing sizing = Sizing::Default)
   {
     const auto& a = lib.get(id);
     image(std::move(key), a.path, x, y, w, h, radius);
@@ -81,7 +119,7 @@ struct Screen
       const bool horizontal = a.axis == "x";
       e.fade                = {horizontal, a.start, a.end, horizontal ? 1.f : 0.f, horizontal ? 0.f : 1.f};
     }
-    const bool small = m.fit && !reserve && a.role != "gradient";
+    const bool small = (sizing == Sizing::Fit || (sizing == Sizing::Default && m.fit)) && a.role != "gradient";
     e.desiredW       = small ? std::clamp(int(std::ceil(w * scale)), 1, a.w) : a.w;
     e.desiredH       = small ? std::clamp(int(std::ceil(h * scale)), 1, a.h) : a.h;
   }
@@ -98,8 +136,12 @@ struct Screen
   void navigation();
   void banner(bool compact);
   void shortcuts(float y);
+  void appEditor();
   void promptBar(float y);
   void artDetail();
+  void artLibrary();
+  void artPhoto(int id);
+  void multiView();
   void cards(int index, float y, bool warm = false);
   void panel();
   void detail();
@@ -112,12 +154,22 @@ struct Screen
   void storeRow(int index, float y, bool warm = false);
   void actionBar(float y);
   void gameFooter();
+  void mediaFooter();
+  void gameBar();
   void programmeGuide();
+  void channelList();
+  void appOptions();
   void searchPanel();
   void settingsPanel();
+  void bluetoothPanel();
+  void confirm(const string& title, const string& description, const string& action, bool cancel, bool dismissOnly = false);
   void allSettings();
   void settingOptions(float x, float y);
   void inputPanel();
+  void usbPanel();
+  void profilePanel();
+  void avatar(const string& key, int style, float x, float y, float size);
+  void keyboard(const Search& s, float left, float top, const string& submit);
   void viewer();
   void servicePanel();
   void appDetail();

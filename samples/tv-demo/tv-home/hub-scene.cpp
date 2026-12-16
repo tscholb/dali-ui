@@ -47,8 +47,8 @@ void Screen::art()
   for(int i = 0; i < 3; ++i)
   {
     const float  x = i ? 840 + (i - 1) * 516 : 84, w = i ? 494 : 734;
-    const string k = "exhibit" + to_string(i);
-    if(m.row == Model::Banner && m.hero == i) focus(k, x, 159, w, 188, 20);
+    const string k     = "exhibit" + to_string(i);
+    auto         group = tile(m.row == Model::Banner && m.hero == i, k, x, 159, w, 188, 20);
     resource(k, m.large(art.at(subject[i] % art.size())), x, 159, w, 188, 20);
     fade(k + "Shadow", x, 159, w, 188, {false, .2f, 1, 0, .82f}, 20);
     text(k + "Caption", x + 26, 265, w - 52, 70, collections[i], 33, white, true);
@@ -59,12 +59,12 @@ void Screen::art()
   const int   start    = std::max(0, selected - 2);
   for(int i = start; i < std::min(start + Model::CardsVisible, int(items.size())); ++i)
   {
-    const string k   = "work" + to_string(i);
-    const float  x   = 84 + 483 * (i - start);
-    const bool   hot = m.row == Model::Featured && i == selected;
-    if(hot) focus(k, x, 450, 457, 257, 19);
+    const string k     = "work" + to_string(i);
+    const float  x     = 84 + 483 * (i - start);
+    const bool   hot   = m.row == Model::Featured && i == selected;
+    auto         group = tile(hot, k, x, 450, 457, 257, 19);
     resource(k, items[i], x, 450, 457, 257, 19);
-    if(m.favourites.count(items[i])) icon(k + "Heart", "heart", x + 399, 471, 36, 0xff7693);
+    if(m.viewer().favourites.count(items[i])) icon(k + "Heart", "heart", x + 399, 471, 36, 0xff7693);
   }
   const float captionX = 84 + 483 * (selected - start);
   text("artTitle", captionX, 724, 700, 53, m.itemTitle(items[selected]), 35, white, true);
@@ -72,28 +72,29 @@ void Screen::art()
   text("recentLabel", 84, 841, 391, 46, "최근 감상", 26, white, true);
   text("myArtLabel", 529, 841, 740, 46, "나의 아트 스토어", 26, white, true);
   const auto     labels   = m.actions();
-  const char*    icons[]  = {"clock", "heart", "play", "art"};
-  const unsigned colors[] = {0x30323b, 0x933452, 0x3b4c89, 0x206e6f};
-  for(int i = 0; i < 4; ++i)
+  const char*    icons[]  = {"clock", "heart", "play", "art", "clock"};
+  const unsigned colors[] = {0x30323b, 0x933452, 0x3b4c89, 0x206e6f, 0x514270};
+  for(int i = 0; i < int(labels.size()); ++i)
   {
-    const string key = "artAction" + to_string(i);
-    const float  x   = 84 + 445 * i;
-    if(m.row == Model::Shortcuts && m.col == i) focus(key, x, 904, 416, 127, 18);
-    box(key, x, 904, 416, 127, colors[i], 18);
-    if(!i && m.recent >= 0)
+    const string key   = "artAction" + to_string(i);
+    const float  x     = i ? 529 + 332 * (i - 1) : 84;
+    const float  width = i ? 307 : 416;
+    auto         group = tile(m.row == Model::Shortcuts && m.col == i, key, x, 904, width, 127, 18);
+    box(key, x, 904, width, 127, colors[i], 18);
+    if(!i && !m.viewer().history.empty())
     {
-      resource("recentArt", m.recent, x, 904, 416, 127, 18);
-      fade("recentGrad", x, 904, 416, 127, {true, 0, 1, .94f, .27f}, 18);
+      resource("recentArt", m.viewer().history.front(), x, 904, width, 127, 18);
+      fade("recentGrad", x, 904, width, 127, {true, 0, 1, .94f, .27f}, 18);
     }
     icon(key + "Icon", icons[i], x + 25, 948, 39);
-    text(key + "Name", x + 88, 904, 312, 127, !i && m.recent >= 0 ? m.itemTitle(m.recent) : labels[i], 25, white, true);
+    text(key + "Name", x + 88, 904, width - 104, 127, !i && !m.viewer().history.empty() ? m.itemTitle(m.viewer().history.front()) : labels[i], 25, white, true);
   }
 }
 
 void Screen::artDetail()
 {
   const int  id    = m.gallery.at(m.option);
-  const bool saved = m.favourites.count(id);
+  const bool saved = m.viewer().favourites.count(id);
   box("artDetailBase", 0, 0, 1920, 1080, 0x111214);
   resource("artPreview", m.large(id), 84, 139, 760, 428, 18);
   text("workTitle", 926, 133, 908, 93, m.itemTitle(id), 56, white, true);
@@ -111,7 +112,7 @@ void Screen::artDetail()
     const int    related = m.gallery[(m.option + 1 + i) % m.gallery.size()];
     const string key     = "related" + to_string(i);
     const float  x       = 84 + 354 * i;
-    if(m.action == 2 && i == m.slot) focus(key, x, 761, 329, 185, 17);
+    auto         group   = tile(m.action == 2 && i == m.slot, key, x, 761, 329, 185, 17);
     resource(key, related, x, 761, 329, 185, 17);
     text(key + "Title", x, 963, 329, 52, m.itemTitle(related), 23, quiet);
   }
@@ -119,6 +120,7 @@ void Screen::artDetail()
 
 void Screen::storeRow(int index, float y, bool warm)
 {
+  const auto   begin      = elements.size();
   const auto&  items      = rows.at(index);
   const bool   active     = m.row == (index ? index + 1 : Model::Featured);
   const bool   downloaded = !m.installed.empty() && index == int(rows.size()) - 1;
@@ -141,7 +143,7 @@ void Screen::storeRow(int index, float y, bool warm)
     const bool     hot       = active && m.col == i;
     const bool     update    = m.updates.count(id);
     const bool     installed = m.installed.count(id);
-    const string   state     = update ? "업데이트 가능" : installed ? "설치됨"
+    const string   state     = m.lockedApps.count(id) ? "잠금" : update ? "업데이트 가능" : installed ? "설치됨"
                                                                     : "설치하기";
     const float    x         = icons ? 86 + (i - first) * 283 : 86 + (i - first) * 486;
     const auto     name      = m.itemTitle(id);
@@ -149,17 +151,18 @@ void Screen::storeRow(int index, float y, bool warm)
     const unsigned color     = appColors[logo == std::end(apps) ? i % Model::AppCount : int(logo - std::begin(apps))];
     if(icons)
     {
+      auto group = tile(!warm && hot, key, x, y, 120, 120, 60, white, .83f);
       if(!warm)
       {
-        if(hot) focus(key, x, y, 120, 120, 60, white, .83f);
         box(key + "Base", x, y, 120, 120, color, 60, 1, .83f);
       }
       resource(key, id, x + 8, y + 28, 104, 64, 13);
+      if(!warm && m.lockedApps.count(id)) pill(key + "Lock", "잠금", x + 60, y + 78, 74, 38, false, 0x172738, white, 18);
       if(!warm) text(key + "Title", x - 20, y + 132, 160, 41, name, 21, hot ? white : quiet, hot, true);
       continue;
     }
     const auto& photos = lib.sections[ForYou];
-    if(!warm && hot) focus(key, x, y, 461, 260, 21);
+    auto        group  = tile(!warm && hot, key, x, y, 461, 260, 21);
     resource(key + "Cover", photos[(i + index * 5) % photos.size()], x, y, 461, 260, 21);
     if(!warm)
     {
@@ -170,6 +173,7 @@ void Screen::storeRow(int index, float y, bool warm)
     }
     resource(key, id, x + 26, y + 184, 62, 40, 8);
   }
+  markShelf(begin, warm);
 }
 
 void Screen::appStore()
@@ -238,7 +242,7 @@ void Screen::heroPanel()
       const int    photo = items[n];
       const string k     = "feature" + to_string(n);
       float        x = 84 + 355 * n, w = 328, h = live ? 185 : 238;
-      if(m.row == Model::Featured && m.col == n) focus(k, x, 524, w, h, 18);
+      auto         group = tile(m.row == Model::Featured && m.col == n, k, x, 524, w, h, 18);
       resource(k, photo, x, 524, w, h, 18);
       fade(k + "Shade", x, 524, w, h, {false, .18f, 1, 0, .89f}, 18);
       if(live)
@@ -267,9 +271,9 @@ void Screen::heroPanel()
       const bool  current = i == j;
       const float x       = 333 + j * 35 + (j > i ? 25 : 0);
       box("serviceDot" + to_string(j), x, 386, current ? 34 : 10, 10, current ? white : quiet, 5);
-      const float  cx = 146 + j * 202;
-      const string k  = "service" + to_string(j);
-      if(m.row == Model::Featured && m.col == j) focus(k, cx - 60, 495, 120, 120, 60, white, .83f);
+      const float  cx    = 146 + j * 202;
+      const string k     = "service" + to_string(j);
+      auto         group = tile(m.row == Model::Featured && m.col == j, k, cx - 60, 495, 120, 120, 60, white, .83f);
       box(k, cx - 60, 495, 120, 120, accents[j], 60, 1, .83f);
       icon(k + "Icon", serviceIcons[j], cx - 30, 525, 60);
       text(k + "Label", cx - 92, 634, 184, 46, serviceNames[j], 22, white, true, true);

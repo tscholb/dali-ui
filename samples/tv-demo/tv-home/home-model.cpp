@@ -80,6 +80,20 @@ Library::Library(string path)
     else if(a.role == "logo" || a.role == "icon" || a.role == "art")
       sections[Apps].push_back(id);
   }
+  // Virtual USB media: one item per subject, using the smallest suitable
+  // thumbnail. The viewer can request the larger variant with large().
+  std::map<int, int> thumbnails;
+  for(int id : sections[ForYou])
+  {
+    const auto& candidate = get(id);
+    auto [it, inserted] = thumbnails.emplace(candidate.still, id);
+    const auto& old = get(it->second);
+    if(!inserted && (old.w < 400 ? candidate.w > old.w : candidate.w >= 400 && candidate.w < old.w))
+      it->second = id;
+  }
+  for(const auto& entry : thumbnails)
+    media.push_back({entry.second, int(media.size() % 3) + 1});
+
   // App variants can share a display name. Keep all files for the loading experiment.
   std::ifstream labels(root + "app-names.tsv");
   int           assetId;
@@ -134,20 +148,11 @@ string Library::imagePath(const string& relative) const
   // Navigation glyphs belong to the app, independent of the selected workload.
   return (relative.rfind("ui/nav-", 0) == 0 ? string(RESOURCES_DIR) : root) + relative;
 }
-double rssMiB()
-{
-  std::ifstream f("/proc/self/status");
-  string        line;
-  while(getline(f, line))
-    if(line.find("VmRSS:") == 0) return std::stod(line.substr(6)) / 1024.0;
-  return -1;
-}
-
 std::vector<std::vector<int>> Model::rails() const
 {
   auto ids = lib.sections.at(tab);
-  if(tab == ForYou && (lastInput >= 0 || lastMedia >= 0))
-    ids.front() = lastInput >= 0 ? inputImage(lastInput) : lastMedia;
+  if(tab == ForYou && (viewer().lastInput >= 0 || viewer().lastMedia >= 0))
+    ids.front() = viewer().lastInput >= 0 ? inputImage(viewer().lastInput) : viewer().lastMedia;
   if((tab == Art && hero > 0) || (tab == Live && filter > 0))
   {
     // Group by subject. Show each title once even when several sizes exist.
@@ -180,10 +185,18 @@ std::vector<std::vector<int>> Model::rails() const
     }
   }
   if(tab == Apps && !installed.empty()) result.emplace_back(installed.begin(), installed.end());
-  if(app >= 0 && result.size() > 1)
+  const int service = app >= 0 ? app : (tab == ForYou ? viewer().preferredService : -1);
+  if(service >= 0 && result.size() > 1)
   {
     auto& items = result[1];
-    std::rotate(items.begin(), items.begin() + (app + 1) * 5 % items.size(), items.end());
+    std::rotate(items.begin(), items.begin() + (service + 1) * 5 % items.size(), items.end());
+  }
+  if(tab == ForYou && !viewer().continueServices.empty())
+  {
+    // One synthetic programme per enabled provider. Do not replace the resume card.
+    auto& shelf = result.emplace_back();
+    for(int provider : viewer().continueServices)
+      shelf.push_back(lib.sections[ForYou][provider % lib.sections[ForYou].size()]);
   }
   return result;
 }
@@ -224,6 +237,113 @@ void Model::selectTab(int section)
   companion = false;
 }
 
+bool Model::hasHoldAction() const
+{
+  if(help || multi.active() || editing || channelMenu.open || appPopup.page != AppPopup::Page::Closed) return false;
+  if(dialog >= 0) return !playing && installed.count(dialog);
+  if(panel == Panel::Manage) return !options().empty();
+  if(panel == Panel::None && tab == Apps && (row == Featured || row >= FirstShelf))
+    return installed.count(current());
+  return inputTiles() || (panel == Panel::Guide && guidePopup == GuidePopup::None) ||
+         (panel == Panel::None && tab == ForYou && row == Shortcuts && col < visibleApps);
+}
+
+void Model::beginAppEdit(bool pick)
+{
+  sorting    = SortStep::None;
+  editOrigin = col;
+  editing    = true;
+  draftApps  = appOrder;
+  draftCount = visibleApps;
+  hiddenRow  = !draftCount;
+  if(!pick) col = 0;
+  picked = pick ? col : -1;
+}
+
+void Model::editApps(const string& k, bool ok, bool back)
+{
+  if(sorting == SortStep::Preview)
+  {
+    if(k == "Left" || k == "Right") undoSort = k == "Right";
+    if(back || (ok && undoSort))
+      sorting = SortStep::Button;
+    else if(ok)
+    {
+      appOrder    = sortedApps;
+      visibleApps = draftCount;
+      sorting     = SortStep::None;
+      editing     = false;
+      picked      = -1;
+      col         = 0;
+    }
+    return;
+  }
+  else if(sorting == SortStep::Button)
+  {
+    if(back || k == "Down")
+      sorting = SortStep::None;
+    else if(ok)
+    {
+      sortedApps = draftApps;
+      std::stable_sort(sortedApps.begin(), sortedApps.begin() + draftCount, [&](int a, int b)
+      { return appUses[a] > appUses[b]; });
+      undoSort = false;
+      sorting  = SortStep::Preview;
+    }
+    return;
+  }
+  else if(k == "Up" && !hiddenRow && draftCount > 1)
+  {
+    sorting = SortStep::Button;
+    return;
+  }
+  if(back || (ok && (picked >= 0 || hiddenRow)))
+  {
+    if(!back)
+    {
+      appOrder    = draftApps;
+      visibleApps = draftCount;
+    }
+    if(back) col = editOrigin;
+    else if(hiddenRow) col = visibleApps;
+    picked = -1;
+    editing = hiddenRow = false;
+    return;
+  }
+  const int dx = (k == "Right") - (k == "Left");
+  const int first = hiddenRow ? draftCount : 0;
+  const int last = hiddenRow ? AppCount : draftCount;
+  const int next = std::clamp(col + dx, first, last - 1);
+  if(picked >= 0 && next != col)
+  {
+    std::swap(draftApps[col], draftApps[next]);
+    picked = next;
+  }
+  col = next;
+  if(ok)
+    picked = col;
+  else if(k == "Down" && !hiddenRow)
+  {
+    if(picked >= 0)
+    {
+      std::rotate(draftApps.begin() + col, draftApps.begin() + col + 1, draftApps.begin() + draftCount);
+      --draftCount;
+    }
+    if(draftCount < AppCount)
+    {
+      hiddenRow = true;
+      picked    = -1;
+      col       = draftCount;
+    }
+  }
+  else if(k == "Up" && hiddenRow)
+  {
+    std::rotate(draftApps.begin() + draftCount, draftApps.begin() + col, draftApps.begin() + col + 1);
+    hiddenRow = false;
+    col = picked = draftCount++;
+  }
+}
+
 bool Model::key(const string& k)
 {
   const bool back = k == "Escape" || k == "BackSpace" || k == "Back";
@@ -240,12 +360,23 @@ bool Model::key(const string& k)
   }
   if(enteringText() && k != "Home")
   {
-    searchKey(k, ok, back);
+    if(panel == Panel::Profile) profileKey(k, ok, back);
+    else searchKey(k, ok, back);
     return true;
   }
   if(k == "g")
   {
     gradients = !gradients;
+    return true;
+  }
+  if(k == "t")
+  {
+    motion = !motion;
+    return true;
+  }
+  if(k == "r")
+  {
+    immediate = !immediate;
     return true;
   }
   if(k == "c")
@@ -256,6 +387,11 @@ bool Model::key(const string& k)
   if(k == "p")
   {
     preload = !preload;
+    return true;
+  }
+  if(k == "e")
+  {
+    fitGuide = !fitGuide;
     return true;
   }
   if(k == "d")
@@ -274,8 +410,39 @@ bool Model::key(const string& k)
     row    = Featured;
     col    = 0;
     dialog = picked = -1;
-    editing         = false;
+    editing = hiddenRow = false;
+    sorting = SortStep::None;
+    appPopup = {};
+    multi = {};
     open(Panel::None);
+    return true;
+  }
+  if(appPopup.page != AppPopup::Page::Closed)
+  {
+    appPopupKey(k, ok, back);
+    return true;
+  }
+  if(multi.active())
+  {
+    multiKey(k, ok, back);
+    return true;
+  }
+  if(gameBar.open || k == "F6")
+  {
+    barKey(k, ok, back);
+    return true;
+  }
+  if(k == "F5" && !channelMenu.open &&
+     (channelAvailable() || (panel == Panel::Settings && settings.page == SettingsPage::Quick) ||
+      (panel == Panel::Inputs && devices.page == InputPage::Preview && option < UsbBrowser::Port)))
+  {
+    startMulti();
+    return true;
+  }
+  if(channelMenu.open || k == "F3" || k == "F4" || k == "Guide" || k == "ChannelList" ||
+     k == "Page_Up" || k == "Page_Down" || k == "ChannelUp" || k == "ChannelDown")
+  {
+    if(channelAvailable()) channelKey(k, ok, back);
     return true;
   }
   if(dialog >= 0)
@@ -302,22 +469,7 @@ bool Model::key(const string& k)
   }
   if(editing)
   {
-    if(k == "Left") col = std::max(0, col - 1);
-    if(k == "Right") col = std::min(AppCount - 1, col + 1);
-    if(ok && picked < 0)
-      picked = col;
-    else if(ok || back)
-    {
-      if(ok)
-      {
-        auto from = appOrder.begin() + picked;
-        auto to   = appOrder.begin() + col;
-        if(from < to) std::rotate(from, from + 1, to + 1);
-        if(from > to) std::rotate(to, from, from + 1);
-      }
-      editing = false;
-      picked  = -1;
-    }
+    editApps(k, ok, back);
     return true;
   }
   if(back)
@@ -423,6 +575,26 @@ bool Model::key(const string& k)
   }
 
   const auto items = rails();
+  if(row == MediaOptions)
+  {
+    col = std::clamp(col + dx, 0, int(MediaCount) - 1);
+    if(k == "Up")
+    {
+      row = items.size() == 1 ? Prompts : int(items.size());
+      col = row == Prompts ? 0 : std::min(mediaReturnCol, int(items.back().size()) - 1);
+    }
+    else if(ok)
+      open(col == Later ? Panel::Saved : Panel::Media);
+    return true;
+  }
+  if(tab == ForYou && k == "Down" &&
+     ((items.size() > 1 && row == int(items.size())) || (items.size() == 1 && row == Prompts)))
+  {
+    mediaReturnCol = col;
+    row = MediaOptions;
+    col = 0;
+    return true;
+  }
   if(row == GameOptions)
   {
     col = std::clamp(col + dx, 0, int(std::size(gameOptions)) - 1);
@@ -483,58 +655,76 @@ bool Model::key(const string& k)
       }
       return true;
     }
-    const int pencil = AppCount + static_cast<int>(devices.pinned.size());
-    col              = std::clamp(col + dx, 0, pencil);
-    if(ok && col >= AppCount && col < pencil)
+    if((k == "Menu" || k == "F2") && col < visibleApps)
     {
-      int source = devices.pinned[col - AppCount];
+      beginAppEdit(true);
+      return true;
+    }
+    const int pencil = visibleApps + static_cast<int>(devices.pinned.size());
+    col              = std::clamp(col + dx, 0, pencil);
+    if(ok && col >= visibleApps && col < pencil)
+    {
+      int source = devices.pinned[col - visibleApps];
       open(Panel::Inputs);
-      option = source;
-      if(source < 5) lastInput = devices.active = source;
-      devices.page = InputPage::Preview;
+      enterInput(source);
       return true;
     }
     if(ok && col == pencil)
     {
-      editing = true;
-      col     = 0;
+      beginAppEdit(false);
       return true;
     }
-    if(ok) app = appOrder[col];
-    if(k == "Up" || ok || k == "Down")
+    if(ok)
     {
-      row = k == "Down" ? Prompts : (k == "Up" || items.size() == 1) ? Featured
-                                                                     : FirstShelf;
+      useShortcut();
+      return true;
+    }
+    if(k == "Up" || k == "Down")
+    {
+      row = k == "Down" ? Prompts : Featured;
       col = 0;
     }
     return true;
   }
 
   const auto& cards = items.at(row == Featured ? 0 : row - 1);
+  if(tab == Apps && (k == "F2" || k == "Menu") && installed.count(cards.at(col)))
+  {
+    showAppMenu(cards.at(col));
+    return true;
+  }
   if(dx) col = std::clamp(col + dx, 0, static_cast<int>(cards.size()) - 1);
   if(ok)
   {
-    if(tab == ForYou && row == Featured && col == 0 && lastInput >= 0)
+    if(tab == ForYou && row == Featured && col == 0 && viewer().lastInput >= 0)
     {
       open(Panel::Inputs);
-      option       = lastInput;
-      devices.page = InputPage::Preview;
+      enterInput(viewer().lastInput);
     }
-    else if(tab == ForYou && row == Featured && col == 0 && lastMedia >= 0)
+    else if(tab == ForYou && row == Featured && col == 0 && viewer().lastMedia >= 0)
     {
-      openItem(lastMedia);
-      playing = true;
+      const int id = viewer().lastMedia;
+      if(lockedApps.count(id))
+        requestPin(id, AppPopup::Task::Resume);
+      else if(installed.count(id))
+        launchApp(id);
+      else
+      {
+        openItem(id);
+        playing = true;
+      }
     }
     else if(tab == Art)
     {
-      openGallery(cards, col);
-      artDetails = true;
+      openGallery(cards, col, false, true);
     }
     else if(tab == Daily && row == Featured)
     {
       open(Panel::Service);
       option = col;
     }
+    else if(tab == ForYou && row >= FirstShelf && parental)
+      requestPin(cards.at(col), AppPopup::Task::Card);
     else
       openItem(cards.at(col));
   }

@@ -7,6 +7,9 @@ void Screen::drawPanel()
 {
   switch(m.panel)
   {
+    case Panel::Profile:
+      profilePanel();
+      break;
     case Panel::Inputs:
       inputPanel();
       break;
@@ -18,6 +21,9 @@ void Screen::drawPanel()
       break;
     case Panel::Guide:
       programmeGuide();
+      break;
+    case Panel::ArtLibrary:
+      artLibrary();
       break;
     case Panel::Gallery:
       if(m.artDetails)
@@ -48,7 +54,13 @@ void Screen::programmeGuide()
   box("guideBase", 0, 0, 1920, 1080, 0x0c141f);
   text("guideHeader", 83, 46, 920, 78, "채널 편성표", 49, white, true);
   text("guideTime", 1380, 52, 444, 69, "오늘    20:12     ·     예시 편성", 26, quiet, false, true);
-  resource("epgPreview", m.large(id), 84, 156, 438, 246, 22);
+  const auto& preview = lib.get(m.large(id));
+  // Reuse a full-size request already made by the page underneath the guide.
+  const bool reduce = m.fitGuide && !m.fit && std::none_of(elements.begin(), elements.end(), [&](const Element& e)
+  {
+    return e.kind == Kind::Image && e.content == preview.path && e.desiredW == preview.w && e.desiredH == preview.h;
+  });
+  resource("epgPreview", preview.id, 84, 156, 438, 246, 22, reduce ? Sizing::Fit : Sizing::Default);
   text("epgStation", 570, 167, 1050, 55, string(channels[m.option]) + "     /     " + hours[m.slot], 26, blue, true);
   text("epgTitle", 566, 221, 1250, 88, m.itemTitle(id), 54, white, true);
   text("epgHint", 570, 319, 1300, 50, !m.slot ? "현재 방송 중     ·     Enter 시청하기" : m.reservations.count(m.option * 4 + m.slot) ? "시청 예약됨     ·     Enter 예약 취소"
@@ -74,7 +86,26 @@ void Screen::programmeGuide()
       if(!j) box(key + "Progress", x + 10, y + 62, 132, 4, 0x23aeee, 2);
     }
   }
-  text("epgFooter", 86, 990, 1640, 52, "방향키로 채널과 시간대 이동      ·      Enter 선택      ·      Esc 라이브로 돌아가기", 23, quiet);
+  text("epgFooter", 86, 990, 1640, 52, "방향키 이동      ·      Enter 선택      ·      길게 누르기 또는 F2 상세 정보      ·      F4 채널 목록      ·      Esc 돌아가기", 23, quiet);
+  if(m.guidePopup != GuidePopup::None)
+  {
+    const bool info = m.guidePopup == GuidePopup::Details;
+    const bool scheduled = m.reservations.count(m.option * 4 + m.slot);
+    const string action = scheduled ? "예약 취소" : "시청 예약";
+    const string status = !m.slot ? "현재 방송 중" : scheduled ? "예약됨" : "방송 예정";
+    const string meta = string(channels[m.option]) + "     ·     오늘 " + hours[m.slot] + "     ·     " + status;
+    confirm(m.itemTitle(id), meta, info ? "닫기" : action, m.cancelGuide, info);
+  }
+}
+
+void Screen::confirm(const string& title, const string& description, const string& action, bool cancel, bool dismissOnly)
+{
+  box("confirmShade", 0, 0, 1920, 1080, 0x03070f, 0, .72f);
+  box("confirmBody", 558, 355, 804, 370, 0x202b3b, 35);
+  text("confirmTitle", 590, 406, 740, 74, title, 37, white, true, true);
+  text("confirmInfo", 590, 491, 740, 52, description, 24, quiet, false, true);
+  pill("confirmAction", action, dismissOnly ? 804 : 631, 591, 312, 76, dismissOnly || !cancel, 0x354257);
+  if(!dismissOnly) pill("confirmBack", "돌아가기", 977, 591, 312, 76, cancel, 0x354257);
 }
 
 void Screen::viewer()
@@ -89,18 +120,26 @@ void Screen::viewer()
     return;
   }
   const int id = gallery ? m.gallery.at(m.option) : m.dialog;
-  resource("fullPicture", m.large(id), 0, 0, 1920, 1080);
+  if(gallery)
+  {
+    artPhoto(id);
+    if(m.matEditing) return;
+  }
+  else resource("fullPicture", m.large(id), 0, 0, 1920, 1080);
   fade("fullShade", 0, 705, 1920, 375, {false, 0, 1, 0, .96f});
-  string label = gallery ? "N O V A    A R T     /     " + to_string(m.option + 1) + "  /  " + to_string(m.gallery.size()) : m.tab == Game && m.panel == Panel::None ? "GAME     /     미리보기"
+  string label = gallery ? "N O V A    A R T     /     " + to_string(m.option + 1) + "  /  " + to_string(m.gallery.size()) : m.tab == Game && m.panel == Panel::None && lib.get(id).format != "J420" ? "GAME     /     미리보기"
                                                                                                                                                                      : "ON AIR     /     방송 미리보기";
   text("fullStatus", 87, 834, 1400, 52, label, 24, 0xa4d8ff, true);
   text("fullTitle", 83, 890, 1015, 95, m.itemTitle(id), 53, white, true);
   if(gallery)
   {
-    icon("artFav", "heart", 1044, 917, 36, m.favourites.count(id) ? 0xff6891 : white);
-    text("fullFav", 1100, 904, 730, 65, m.favourites.count(id) ? "Enter   즐겨찾기 해제" : "Enter   즐겨찾기 추가", 25, white, true);
+    text("matTip", 88, 988, 740, 49, "↑    작품 테두리 설정", 22, quiet);
+    icon("artFav", "heart", 1044, 917, 36, m.viewer().favourites.count(id) ? 0xff6891 : white);
+    text("fullFav", 1100, 904, 730, 65, m.viewer().favourites.count(id) ? "Enter   즐겨찾기 해제" : "Enter   즐겨찾기 추가", 25, white, true);
     text("fullKey", 1046, 970, 834, 55, m.gallery.size() > 1 ? string("좌우   작품 이동       F2   ") + (m.slideshow ? "일시 정지" : "슬라이드 쇼") + "       Esc   닫기" : "Esc   닫기", 22, quiet);
   }
+  else if(m.channelAvailable())
+    text("fullKey", 1230, 901, 620, 66, "F3 편성표     ·     F4 채널 목록     ·     Esc 닫기", 23, quiet);
   else
     text("fullKey", 1466, 901, 386, 66, "정지 이미지     ·     Esc    닫기", 23, quiet);
 }
@@ -131,8 +170,13 @@ void Screen::appDetail()
     pill("install", !installed ? "설치" : m.updates.count(id) ? "업데이트"
                                                               : "열기",
          391, 638, 258, 75, m.action == 0);
-    if(installed) pill("remove", "삭제", 667, 638, 222, 75, m.action == 1, 0x34475e);
-    text("installTip", 392, 743, 910, 60, "샘플에서만 설치 상태가 바뀝니다.", 22, quiet);
+    if(installed)
+    {
+      pill("remove", "삭제", 667, 638, 222, 75, m.action == 1, 0x34475e);
+      pill("manageApp", "더보기", 907, 638, 222, 75, m.action == 2, 0x34475e);
+      if(m.lockedApps.count(id)) pill("appLockStatus", "잠금", 1334, 312, 141, 56, false, 0x254677, white, 22);
+    }
+    text("installTip", 392, 743, 910, 60, installed ? "↓ 또는 F2    잠금 설정 · 재설치" : "샘플에서만 설치 상태가 바뀝니다.", 22, quiet);
   }
   text("productBack", 1258, 766, 290, 60, "Esc    돌아가기", 23, quiet, false, true);
 }
@@ -187,11 +231,16 @@ void Screen::searchPanel()
     settingOptions(612, 395 + (s.result - first) * 80);
     return;
   }
-  box("keyboard", 606, 250, 760, 460, panelInk, 30, .96f);
+  keyboard(s, 606, 250, "검색");
+}
+
+void Screen::keyboard(const Search& s, float left, float top, const string& submit)
+{
+  box("keyboard", left, top, 760, 460, panelInk, 30, .96f);
   for(int i = 0; i <= Search::LastKey; ++i)
   {
     const string key = "key" + to_string(i);
-    const float  x = 630 + i % Search::Columns * 103, y = 274 + i / Search::Columns * 84;
+    const float  x = left + 24 + i % Search::Columns * 103, y = top + 24 + i / Search::Columns * 84;
     const bool   hot   = s.result < 0 && s.pos == i;
     const bool   mode  = i >= 26 && i < 30 && i - 26 == s.layout;
     const float  width = i == Search::LastKey ? 198 : 95;
@@ -199,7 +248,7 @@ void Screen::searchPanel()
                                           : mode                 ? 0x374a66
                                                                  : cell,
         13);
-    text(key + "Letter", x, y, width, 75, s.keyLabel(i), i >= 26 ? 21 : 29, hot ? ink : white, true, true);
+    text(key + "Letter", x, y, width, 75, i == Search::LastKey ? submit : s.keyLabel(i), i >= 26 ? 21 : 29, hot ? ink : white, true, true);
   }
 }
 
@@ -247,9 +296,9 @@ void Screen::allSettings()
   if(s.item < 0)
   {
     box("account", 101, 181, 468, 119, cell, 22);
-    text("accountName", 128, 193, 306, 55, "NOVA", 31, white, true);
+    text("accountName", 128, 193, 306, 55, m.viewer().label(), 29, white, true);
     text("accountLabel", 128, 247, 306, 36, "내 프로필", 21, muted);
-    image("accountPhoto", "ui/user.png", 468, 199, 82, 82, 41);
+    avatar("accountPhoto", m.viewer().avatar, 468, 199, 82);
     const bool search = s.shortcut == 0;
     box("settingsSearch", 102, 321, 68, 68, search ? white : cell, 34);
     icon("settingsSearchIcon", "search", 120, 339, 32, search ? ink : white);
@@ -289,8 +338,8 @@ void Screen::allSettings()
     const float  y   = 272 + i * 103;
     const bool   hot = i == s.item;
     box(key, 101, y, 468, 95, hot ? white : cell, 20);
-    text(key + "Name", 128, y, 178, 95, controls[id], 23, hot ? ink : white, true);
-    if(id == 5 || id == 12)
+    text(key + "Name", 128, y, 178, 95, id == 5 ? "블루투스 기기" : controls[id], 23, hot ? ink : white, true);
+    if(id == 12)
     {
       const bool enabled = s.values[id];
       box(key + "Switch", 462, y + 29, 74, 37, enabled ? 0x2673ee : 0x787b82, 19);
@@ -298,7 +347,7 @@ void Screen::allSettings()
     }
     else
     {
-      text(key + "Value", 308, y, 207, 95, s.value(id), 20, hot ? 0x2357a0 : muted, false, true);
+      text(key + "Value", 308, y, 207, 95, id == 5 && s.connected >= 0 ? "연결됨" : s.value(id), 20, hot ? 0x2357a0 : muted, false, true);
       text(key + "Arrow", 508, y, 48, 95, "›", 30, hot ? ink : muted, false, true);
     }
   }
@@ -312,8 +361,39 @@ void Screen::allSettings()
   }
 }
 
+void Screen::bluetoothPanel()
+{
+  const auto& s = m.settings;
+  box("bluetoothBody", 78, 148, 610, 688, panelInk, 32, .99f);
+  text("bluetoothTitle", 115, 184, 532, 70, "‹    블루투스 기기", 33, white, true);
+  text("bluetoothHelp", 118, 263, 522, 54, "연결할 기기를 선택하세요.", 23, quiet);
+  for(int i = 0; i < int(std::size(bluetoothDevices)); ++i)
+  {
+    const string key = "bt" + to_string(i);
+    const float y = 347 + 115 * i;
+    const bool hot = s.device == i;
+    box(key, 103, y, 558, 99, hot ? white : cell, 20);
+    icon(key + "Icon", "bluetooth", 134, y + 33, 33, hot ? ink : white);
+    text(key + "Name", 189, y, 271, 99, bluetoothDevices[i], 25, hot ? ink : white, true);
+    text(key + "Status", 464, y, 165, 99, s.connected == i ? "연결됨" : "연결 가능", 21, hot ? 0x2357a0 : quiet, false, true);
+  }
+  text("bluetoothNote", 118, 731, 527, 51, "실제 기기에 연결하지 않는 체험 화면입니다.", 21, quiet);
+  if(s.confirming)
+  {
+    const bool disconnect = s.connected == s.device;
+    confirm(bluetoothDevices[s.device], disconnect ? "기기 연결을 해제할까요?" :
+            s.connected >= 0 ? "연결된 기기를 이 기기로 바꿀까요?" : "이 기기에 연결할까요?",
+            disconnect ? "연결 해제" : "페어링 및 연결", s.cancel);
+  }
+}
+
 void Screen::settingsPanel()
 {
+  if(m.settings.page == SettingsPage::Bluetooth)
+  {
+    bluetoothPanel();
+    return;
+  }
   using Focus      = Settings::Focus;
   const auto& s    = m.settings;
   const auto  page = s.page == SettingsPage::Adjust ? s.origin : s.page;
@@ -341,6 +421,7 @@ void Screen::settingsPanel()
     text("editTitle", 113, top + 11, 420, 60, "빠른 설정 편집", 25, white, true);
   else
   {
+    pill("multiQuick", "멀티뷰", 103, top + 12, 164, 54, !preview && s.focus == Focus::Tools && s.button == -1, 0x353e52, white, 22);
     for(int i = 0; i < 2; ++i)
     {
       const float  x   = 450 + i * 62;
@@ -396,21 +477,34 @@ void Screen::settingsPanel()
 void Screen::inputPanel()
 {
   const auto&  d     = m.devices;
+  if(d.page == InputPage::UsbList || d.page == InputPage::UsbViewer)
+  {
+    usbPanel();
+    return;
+  }
   const int    index = m.option;
   const string name  = deviceNames[d.names[index]];
   if(d.page == InputPage::Preview)
   {
-    const char* tips[] = {"안테나 신호 미리보기", "외부 영상 미리보기", "게임 화면 미리보기", "데스크톱 미리보기", "USB 미디어 미리보기", "조명과 연결 기기를 확인하세요.", "모바일 기기에서 화면 공유를 선택하세요.", "케이블을 연결하고 해당 HDMI 포트를 선택하세요."};
-    const int   source = d.names[index];
+    const char* sourceTips[] = {"안테나 신호 미리보기", "외부 영상 미리보기", "게임 화면 미리보기", "데스크톱 미리보기", "USB 미디어 미리보기", "조명과 연결 기기를 확인하세요.", "모바일 기기에서 화면 공유를 선택하세요.", "케이블을 연결하고 해당 HDMI 포트를 선택하세요."};
+    const int   source       = d.names[index];
     box("sourceBase", 0, 0, 1920, 1080, ink);
     if(source < 5 || source >= 8)
       resource("signal", m.large(m.inputImage(index)), 0, 0, 1920, 1080);
     else
       icon("sourceBigIcon", deviceIcons[source], 864, 294, 192, blue);
     fade("sourceShade", 0, 510, 1920, 570, {false, 0, 1, 0, .95f});
+    if(m.gameBar.open)
+    {
+      gameBar();
+      return;
+    }
+    if(m.gameSource())
+      text("gameBarHint", 92, 640, 1660, 60,
+           m.gameBarAvailable() ? "F6 또는 재생/일시정지 길게 누르기    ·    게임 바" : "게임 바    ·    빠른 설정에서 게임 모드를 켜세요", 24, white, true);
     text("sourceBrand", 92, 722, 1600, 62, string(ports[index]) + "    /    NOVA", 26, blue, true);
     text("sourceTitle", 88, 782, 1680, 99, name, 64, white, true);
-    text("sourceMessage", 91, 905, 1670, 63, string(tips[source < 8 ? source : 1]) + "     ·     데모     ·     Esc 돌아가기", 27, white);
+    text("sourceMessage", 91, 905, 1670, 63, string(sourceTips[source < 8 ? source : 1]) + "     ·     데모     ·     Esc 돌아가기", 27, white);
     return;
   }
   const bool edit   = d.page == InputPage::Rename;

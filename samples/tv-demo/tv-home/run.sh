@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/../../.." && pwd)
 build=${TV_HOME_BUILD_DIR:-"$here/.cache/build"}
 exe="$here/bin/tv-home.example"
 if [[ ${1:-} == --help ]]; then
@@ -14,36 +13,78 @@ From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-demo/tv-home/run.sh --test                   Model checks without a display
   ./samples/tv-demo/tv-home/run.sh --audit decode.csv       Decode the active catalog
   ./samples/tv-demo/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
+  ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd]  Baseline route, window or mock, 1080p or 2160p
+        TV_HOME_RESULTS selects a directory for the new per-run folder outside the checkout.
   ./samples/tv-demo/tv-home/run.sh --scene live.tsv Up Up Right Right Return
 Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
+        E fit unshared guide previews only (D takes priority)
+        T toggle motion   R release old rows immediately or after scrolling
         Up twice for tabs   P preload   B tour   Home reset   Q quit   F1 guide
-        F2 opens device options, jumps to search results or toggles the art slideshow
-        During search, letters enter text. Home returns to the first card.
+        F2 edits apps, shows guide details or device options, selects search results or toggles slides
+        F3 guide, hold F3 for 1 s or press F4 for channels. Left for categories, F2 favourite.
+        F5 multi view: select another source. Enter opens tools, Down changes source.
+        PIP tools include size, position and swap. Esc goes back. F5 exits multi view.
+        F6 game bar on HDMI console or PC with Game Mode on/auto. Hold Play/Pause for 1 s.
+        For You: Down past the last row for media preferences, Continue Playing and Watch Later.
+        Page Up/Down change channels. In the list, Enter tunes and Esc returns without tuning.
+        Home app strip: F2, Up, Enter to preview usage order. Choose Done or Undo.
+        Installed app: F2 or hold Enter for lock and simulated reinstall. Demo PIN 1234.
+        USB media: Up Up Left Left Enter Down Down Enter. Up from the grid for filters.
+        USB photos: F2 to select, Enter to mark, F2 to send to My Photos. Esc cancels.
+        Art: Up for mat controls, Enter saves, Esc cancels. Recent resumes, History lists.
+        Profiles: Up Up Left Left Left Left Enter. Down to edit, + to add a profile.
+        In search and profile names, letters enter text. F2 confirms a name, Home returns home.
 HELP
   exit 0
 fi
-if [[ -n ${DESKTOP_PREFIX:-} ]]; then
-  export PKG_CONFIG_PATH="$DESKTOP_PREFIX/lib/pkgconfig:$DESKTOP_PREFIX/lib64/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-  export LIBRARY_PATH="$DESKTOP_PREFIX/lib:$DESKTOP_PREFIX/lib64${LIBRARY_PATH:+:$LIBRARY_PATH}"
-  export LD_LIBRARY_PATH="$DESKTOP_PREFIX/lib:$DESKTOP_PREFIX/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-fi
+source "$here/../run-common.sh"
 export TV_HOME_RES=${TV_HOME_RES:-"$here/res"}
 export DALI_LOAD_IMAGE_YUV_PLANES=${DALI_LOAD_IMAGE_YUV_PLANES:-1}
 export DALI_ENABLE_DECODE_JPEG_TO_YUV_420=${DALI_ENABLE_DECODE_JPEG_TO_YUV_420:-1}
 export DALI_ENABLE_DECODE_JPEG_TO_YUV_444=${DALI_ENABLE_DECODE_JPEG_TO_YUV_444:-0}
-build_sample() {
-  cmake -S "$repo/samples" -B "$build" -DDALI_UI_SAMPLE_LIST=tv-home \
-    -DCMAKE_BUILD_TYPE=Release -DTV_HOME_BUILD_MOCK="$2"
-  cmake --build "$build" --target "$1" -j "${JOBS:-4}"
-}
 rebuild=0
 if [[ ${1:-} == --build ]]; then rebuild=1; shift; fi
+if [[ ${1:-} == --measure ]]; then
+  shift
+  width=1920
+  runtime=window
+  for option in "$@"; do
+    case "$option" in
+      --mock) runtime=mock ;;
+      --uhd) width=3840 ;;
+      *) echo 'Use --measure [--mock] [--uhd]' >&2; exit 2 ;;
+    esac
+  done
+  if [[ $runtime == mock ]]; then
+    tv_demo_build tv-home "$build" TV_HOME_BUILD_MOCK ON
+  else
+    if [[ ! -x "$exe" || $rebuild == 1 ]]; then
+      tv_demo_build tv-home "$build" TV_HOME_BUILD_MOCK OFF
+    fi
+    tv_demo_check_display
+  fi
+  umask 077
+  default_results=${TMPDIR:-/tmp}
+  if [[ -n ${TV_HOME_BUILD_DIR:-} && -d "$build/../results" ]]; then
+    default_results=$(cd "$build/../results" && pwd)
+  fi
+  results=${TV_HOME_RESULTS:-$default_results}
+  mkdir -p "$results"
+  folder=$(mktemp -d "$results/tv-home-measure.XXXXXXXX")
+  report="$folder/$runtime.csv"
+  echo "Measurement CSV: $report"
+  if [[ $runtime == mock ]]; then
+    exec "$build/tv-demo/tv-home/tv-home-mock" --measure "$report" "$width"
+  fi
+  export TV_HOME_MEASURE="$report"
+  exec "$exe" --width "$width" --height "$((width * 9 / 16))"
+fi
 if [[ ${1:-} == --mock ]]; then
-  build_sample tv-home-mock ON
+  tv_demo_build tv-home "$build" TV_HOME_BUILD_MOCK ON
   exec "$build/tv-demo/tv-home/tv-home-mock" "${2:-tv-home-mock.csv}"
 fi
 if [[ ! -x "$exe" || $rebuild == 1 ]]; then
-  build_sample tv-home.example OFF
+  tv_demo_build tv-home "$build" TV_HOME_BUILD_MOCK OFF
 fi
 case "${1:-}" in
   --test|--audit) exec "$exe" "$@" ;;
@@ -51,14 +92,7 @@ case "${1:-}" in
     if [[ $# -lt 2 ]]; then echo 'Use --scene FILE [KEY ...]' >&2; exit 2; fi
     exec "$exe" "$@" ;;
 esac
-if [[ -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} ]]; then
-  echo 'A graphical session is required. Use --test or --audit for headless checks.' >&2
-  exit 2
-fi
-if [[ -n ${DISPLAY:-} ]] && command -v xdpyinfo >/dev/null && ! xdpyinfo >/dev/null 2>&1; then
-  echo "Cannot open DISPLAY=$DISPLAY. Run inside an Ubuntu desktop session with X11/XWayland." >&2
-  exit 2
-fi
+tv_demo_check_display
 if [[ ${1:-} == --compare ]]; then
   shift
   folder=$(mktemp -d "$PWD/tv-home-ab.XXXXXX")

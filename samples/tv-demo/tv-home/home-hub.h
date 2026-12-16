@@ -13,13 +13,16 @@ inline constexpr const char* genres[]          = {"전체", "영화", "스포츠
 inline constexpr const char* serviceNames[]    = {"키친 스튜디오", "홈 트레이닝", "키즈 라운지", "워크스페이스", "홈 기기", "노래방"};
 inline constexpr const char* serviceIcons[]    = {"cook", "fitness", "smile", "inputs", "home", "music"};
 inline constexpr int         dailyPromos[]     = {4, 1, 3, 2, 5};
+inline constexpr const char* mediaItems[] = {"선호 서비스", "이어보기", "나중에 보기", "자녀 보호", "미리보기 소리"};
+static_assert(std::size(mediaItems) == Model::MediaCount);
 inline constexpr const char* gameOptions[]     = {"게임 등급 잠금", "맞춤 추천", "게임 취향", "오디오", "음악 플레이어"};
 inline constexpr const char* gameOptionIcons[] = {"check", "smile", "game", "speaker", "music"};
+inline constexpr const char* bluetoothDevices[] = {"NOVA 헤드폰", "거실 사운드바", "무선 스피커"};
 inline constexpr const char* controls[]        = {"전체 설정", "밝기", "화면 모드", "음향 모드", "소리 출력", "블루투스", "네트워크", "취침 예약", "게임 모드", "자막", "화면 선명도", "색온도", "눈 보호 모드", "고객지원"};
 inline constexpr const char* controlIcons[]    = {"gear", "sun", "inputs", "sound", "speaker", "bluetooth", "wifi", "clock", "game", "cc", "stack", "art", "heart", "info"};
 inline constexpr const char* tips[]            = {
   "", "화면의 밝기를 조절합니다.", "시청할 영상에 맞는 화면을 고릅니다.", "콘텐츠에 맞는 음향 효과를 고릅니다.",
-  "소리를 재생할 기기를 선택합니다.", "블루투스 기기 연결을 켜거나 끕니다.", "TV를 연결할 네트워크를 선택합니다.",
+  "소리를 재생할 기기를 선택합니다.", "블루투스 기기를 선택하고 연결합니다.", "TV를 연결할 네트워크를 선택합니다.",
   "자동으로 꺼질 시간을 설정합니다.", "게임 중 화면의 지연을 줄입니다.", "표시할 자막 언어를 선택합니다.",
   "빠른 움직임을 부드럽게 표현합니다.", "화면 색을 따뜻하거나 차갑게 바꿉니다.", "눈의 피로를 줄이는 화면을 켭니다.", ""};
 struct SettingsGroup

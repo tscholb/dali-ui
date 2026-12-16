@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+#include "home-measurement.h"
+#include <algorithm>
+#include <iomanip>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace TvHome
+{
+namespace
+{
+// Fixed names only. Never serialize arbitrary input, search queries, URLs or file names.
+struct Step
+{
+  const char* key;
+  const char* point;
+  const char* marker = nullptr;
+};
+constexpr Step route[] = {
+  {"Home", "home", "banner"},
+  {"F3", "guide", "guideBase"},
+  {"Down", "guide_next"},
+  {"Up", "guide_previous"},
+  {"Escape", "guide_back", "banner"},
+  {"F3", "guide_reopen", "guideBase"},
+  {"Return", "live", "fullBody"},
+  {"Escape", "live_back", "guideBase"},
+  {"Escape", "live_home", "banner"},
+  {"Down", "apps_strip", "promptBrand"},
+  {"Down", "prompts", "promptBrand"},
+  {"Down", "shelf"},
+  {"Right", "shelf_next"},
+  {"Home", "shelf_home"},
+  {"Up", "banner"},
+  {"Up", "tabs"},
+  {"Right", "art_tab"},
+  {"Return", "art_card", "artTitle"},
+  {"Return", "art_details", "artDetailBase"},
+  {"Return", "art_view", "matTip"},
+  {"Escape", "art_back"},
+  {"Home", "art_home"},
+  {"Up", "banner"},
+  {"Up", "tabs"},
+  {"Left", "quick_preview"},
+  {"Return", "quick", "multiQuick"},
+  {"Return", "all_settings", "settingsSearch"},
+  {"Home", "settings_home"},
+  {"Up", "banner"},
+  {"Up", "tabs"},
+  {"Left", "quick_preview"},
+  {"Return", "quick", "multiQuick"},
+  {"Right", "game_mode_tile"},
+  {"Return", "game_mode", "adjustTitle"},
+  {"Down", "game_mode_on"},
+  {"Return", "game_mode_back"},
+  {"Home", "game_setup_home"},
+  {"Up", "banner"},
+  {"Up", "tabs"},
+  {"Left", "quick_preview"},
+  {"Left", "devices_tab"},
+  {"Return", "devices"},
+  {"Down", "console_tile"},
+  {"Return", "hdmi", "signal"},
+  {"F6", "game_bar", "barPanel"},
+  {"Right", "game_bar_audio"},
+  {"Escape", "game_bar_back", "sourceMessage"},
+  {"Escape", "hdmi_back"},
+  {"Down", "usb_tile"},
+  {"Return", "usb_grid", "usbHeading"},
+  {"Return", "usb_photo", "usbPreview"},
+  {"Escape", "usb_back", "usbHeading"},
+  {"Home", "usb_home"},
+  {"F5", "multi_pick", "mvPrompt"},
+  {"Right", "multi_console"},
+  {"Return", "multi_split", "mv1Image"},
+  {"Return", "multi_tools"},
+  {"Right", "multi_pip_button"},
+  {"Return", "multi_pip", "mvTool4Label"},
+  {"Escape", "multi_watch"},
+  {"Escape", "multi_home"},
+  {"F3", "guide_after_usb", "guideBase"},
+  {"Escape", "final_home", "banner"},
+};
+
+double field(const string& line)
+{
+  std::istringstream input(line);
+  string             name, unit;
+  double             kib;
+  if(input >> name >> kib >> unit && unit == "kB" && kib >= 0.) return kib / 1024.;
+  return -1.;
+}
+
+// Reading smaps_rollup can be costly. Only do it once at the end of a checkpoint.
+double pssMiB()
+{
+  std::ifstream file("/proc/self/smaps_rollup");
+  string        line;
+  while(std::getline(file, line))
+    if(line.rfind("Pss:", 0) == 0) return field(line);
+  return -1.;
+}
+} // namespace
+
+void readProcessMemory(Stats& out)
+{
+  std::ifstream file("/proc/self/status");
+  string        line;
+  while(std::getline(file, line))
+  {
+    if(line.rfind("VmRSS:", 0) == 0) out.rssMiB = field(line);
+    if(line.rfind("VmHWM:", 0) == 0) out.hwmMiB = field(line);
+    if(out.rssMiB >= 0 && out.hwmMiB >= 0) break;
+  }
+}
+
+void TextureBudget::add(const void* handle, double bytes, Layer layer)
+{
+  auto [it, inserted] = textures.try_emplace(handle, Entry{bytes, layer});
+  if(!inserted && it->second.layer != layer) it->second.layer = Layer::Shared;
+}
+
+void TextureBudget::summarize(Stats& out) const
+{
+  out.textures = int(textures.size());
+  for(const auto& pair : textures)
+  {
+    const auto&  entry = pair.second;
+    const double mib   = entry.bytes / 1048576.;
+    out.pixelMiB += mib;
+    switch(entry.layer)
+    {
+      case Layer::Front:
+        out.frontMiB += mib;
+        break;
+      case Layer::Covered:
+        out.coveredMiB += mib;
+        break;
+      case Layer::Prefetch:
+        out.prefetchMiB += mib;
+        break;
+      case Layer::Retiring:
+        out.retiringMiB += mib;
+        break;
+      case Layer::LoadAll:
+        out.loadAllMiB += mib;
+        break;
+      case Layer::Shared:
+        out.sharedMiB += mib;
+        break;
+    }
+  }
+}
+
+void Measurement::start(const char* path, bool isMock)
+{
+  mock = isMock;
+  output.open(path);
+  if(!output) throw std::runtime_error("Cannot open measurement CSV");
+  output << "runtime,width,height,step,checkpoint,key,status,samples,elapsed_ms,ready_observed_ms,"
+            "ready,views,pending,failed,covered_images,prefetched,retiring,texture_handles,"
+            "pixel_mib,peak_pixel_mib,front_mib,covered_mib,shared_mib,prefetch_mib,retiring_mib,all_mib,"
+            "rss_mib,peak_rss_mib,vm_hwm_mib,pss_mib\n"
+         << std::fixed << std::setprecision(6);
+  begin = Clock::now();
+}
+
+const char* Measurement::key() const
+{
+  return route[step].key;
+}
+
+const char* Measurement::marker() const
+{
+  return route[step].marker;
+}
+
+Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, int height, bool matched)
+{
+  const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+  ++samples;
+  peak             = std::max(peak, s.pixelMiB);
+  peakRss          = std::max(peakRss, s.rssMiB);
+  const bool ready = s.total > 0 && s.ready == s.total;
+  if(ready && readyMs < 0.) readyMs = ms;
+  stable = ready && !moving && !s.retiring ? stable + 1 : 0;
+  // Live and simulated clocks advance at different rates. Require a quiet tail in both.
+  const bool settled = stable >= 4 && (mock ? samples >= 12 : ms >= 750.);
+  if(!settled && !s.failed && ms < 15000.) return Result::Wait;
+  const char* status = settled ? "settled" : "timeout";
+  if(!matched) status = "wrong_screen";
+  if(s.failed) status = "failed";
+  output << (mock ? "mock" : "window") << ',' << width << ',' << height << ',' << step
+         << ',' << route[step].point << ',' << key() << ',' << status << ',' << samples << ',' << ms << ',' << readyMs
+         << ',' << s.ready << ',' << s.total << ',' << s.pending << ',' << s.failed << ',' << s.coveredImages
+         << ',' << s.prefetched << ',' << s.retiring << ',' << s.textures << ',' << s.pixelMiB << ',' << peak
+         << ',' << s.frontMiB << ',' << s.coveredMiB << ',' << s.sharedMiB << ',' << s.prefetchMiB << ',' << s.retiringMiB
+         << ',' << s.loadAllMiB << ',' << s.rssMiB << ',' << peakRss << ',' << s.hwmMiB << ',' << pssMiB() << std::endl;
+  if(!output || !settled || s.failed || !matched)
+  {
+    std::cerr << "Measurement failed at " << route[step].point << ": " << (output ? status : "write error") << '\n';
+    return Result::Error;
+  }
+  if(++step == std::size(route))
+  {
+    std::cout << "PASS: " << step << " measured checkpoints (" << (mock ? "mock" : "window") << ")\n";
+    return Result::Done;
+  }
+  readyMs = peakRss = -1.;
+  peak              = 0.;
+  stable = samples = 0;
+  begin            = Clock::now();
+  return Result::Next;
+}
+} // namespace TvHome
