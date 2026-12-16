@@ -149,8 +149,8 @@ void CheckProfiles(const Catalog& catalog)
   Check(m.focus == BrowseModel::MENU && m.profile == 0 && m.cursor == BrowseModel::profileButton, "cancel profile picker");
   for(const auto* key : {"Return", "Right", "Right", "Return"}) m.Key(key);
   Check(m.profile == 2 && m.User().saved.empty() && m.row == -1, "guest home");
-  for(const auto* key : {"Return", "Return", "Down", "Return", "Down", "Return", "Escape"}) m.Key(key);
-  Check(m.Saved() && m.In(m.User().liked) && m.In(m.User().reminders), "independent detail actions");
+  for(const auto* key : {"Return", "Down", "Return", "Down", "Return", "Down", "Return", "Escape"}) m.Key(key);
+  Check(m.Saved() && m.CurrentRating() == Rating::LIKE && m.In(m.User().reminders), "independent detail actions");
   m.Key("Return", true);
   m.Key("Return", true);
   m.RecordPlayback(35, 1234);
@@ -179,6 +179,87 @@ void CheckProfiles(const Catalog& catalog)
   std::cout << "PASS: profiles, likes, reminders, progress, trailer history and completion\n";
 }
 
+void CheckRatings(const Catalog& catalog)
+{
+  BrowseModel m(catalog);
+  const auto openRating = [&]
+  {
+    for(const auto* key : {"Return", "Down", "Down"}) m.Key(key);
+    Check(m.action == BrowseModel::LIKE, "missing rating choices");
+  };
+  m.profile = 2;
+  m.OpenTab(HOME);
+  openRating();
+  Check(m.ratingCursor == Rating::LIKE && m.CurrentRating() == Rating::NONE, "unrated title");
+  for(const auto* key : {"Right", "Right", "Escape"}) m.Key(key);
+  Check(m.CurrentRating() == Rating::NONE, "moving focus committed a rating");
+  openRating();
+  for(const auto* key : {"Return", "Right", "Right", "Return", "Escape"}) m.Key(key);
+  Check(m.CurrentRating() == Rating::LOVE && m.User().ratings.size() == 1, "replace like with love");
+  m.OpenTab(MY_LIST);
+  Check(m.shelves[0].kind == ShelfKind::LIKED && m.Selected() == 0, "love missing in My Netflix");
+  openRating();
+  Check(m.ratingCursor == Rating::LOVE, "stored rating not focused");
+  for(const auto* key : {"Left", "Left", "Left", "Return", "Escape"}) m.Key(key);
+  Check(m.shelves[0].kind != ShelfKind::LIKED, "negative rating still in liked shelf");
+  m.OpenTab(HOME);
+  openRating();
+  Check(m.CurrentRating() == Rating::DISLIKE && m.ratingCursor == Rating::DISLIKE, "negative rating not retained");
+  m.Key("Return");
+  Check(m.CurrentRating() == Rating::NONE && m.User().ratings.empty(), "same rating should clear");
+  m.Key("Escape");
+  m.profile = 0;
+  m.OpenTab(HOME);
+  Check(m.CurrentRating() == Rating::LIKE, "guest rating leaked into main profile");
+  std::cout << "PASS: three ratings, focus, replacement, undo and per-profile liked shelf\n";
+}
+
+void CheckWatching(const Catalog& catalog)
+{
+  BrowseModel m(catalog);
+  const auto lastAction = [&]
+  {
+    m.Key("Return", true);
+    for(int i = 0; i < 7; ++i) m.Key("Down", true);
+  };
+  lastAction();
+  Check(m.action == BrowseModel::REMIND, "remove outside Continue Watching");
+  m.Key("Escape");
+  m.Key("Down");
+  m.Key("Down");
+  m.RecordPlayback(45, 3210);
+  lastAction();
+  Check(m.FromWatching() && m.action == BrowseModel::REMOVE_WATCHING, "missing removal action");
+  m.Key("Return", true);
+  Check(m.User().hiddenFromWatching[0] && m.Selected() == 0 && m.ResumeMs() == 3210, "removal must only hide the row entry");
+  m.Key("Return", true);
+  m.Key("Escape");
+  Check(m.Selected() == 0 && !m.User().hiddenFromWatching[0], "undo removal did not restore original position");
+  lastAction();
+  m.Key("Return", true);
+  m.Key("Escape");
+  Check(m.Selected() == 2 && m.column == 0, "focus after removal");
+  m.OpenTab(MY_LIST);
+  m.Key("Down");
+  Check(m.FromWatching() && m.shelves[m.row].items.size() == 4 && m.Selected() == 2, "removal missing from My Netflix");
+  Check(m.User().trailers.front() == 0 && !m.profiles[1].hiddenFromWatching[0], "history or another profile changed");
+  for(int remaining = 4; remaining > 0; --remaining)
+  {
+    Check(m.FromWatching() && static_cast<int>(m.shelves[m.row].items.size()) == remaining, "unexpected watching count");
+    m.Key("Left");
+    lastAction();
+    m.Key("Return", true);
+    m.Key("Escape");
+  }
+  Check(m.shelves[m.row].kind == ShelfKind::LIKED && m.column == 0, "last hidden item did not move to next shelf");
+  m.Key("Home");
+  Check(m.shelves.at(1).kind == ShelfKind::RANKING && m.ResumeMs() == 3210, "empty watching shelf or lost resume time");
+  m.RecordPlayback(60, 4321);
+  m.Key("Home");
+  Check(m.shelves.at(1).items == std::vector<int>{0} && m.ResumeMs() == 4321, "new playback should reinsert a hidden title");
+  std::cout << "PASS: Continue Watching removal, undo, profile isolation, empty shelf and playback return\n";
+}
+
 void CheckLongShelves(const Catalog& catalog)
 {
   BrowseModel           m(catalog);
@@ -200,9 +281,22 @@ void CheckLongShelves(const Catalog& catalog)
             << (catalog.scaledSamples ? "per-title WebP" : "shared JPEG") << '\n';
   Check(names.size() == 192 && m.shelves.front().items.size() == 200, "long recommendation shelf");
   Check(m.shelves.at(1).items.size() == 5 && m.shelves.at(2).items.size() == 10, "history and ranking size");
+  for(auto section : {SERIES, MOVIES})
+  {
+    const auto page = m.ShelvesFor(section);
+    const auto& chart = page.at(1);
+    Check(chart.kind == ShelfKind::RANKING && chart.items.size() == 10, "missing category Top 10");
+    for(auto id : chart.items)
+      Check(catalog.items.at(id).movie == (section == MOVIES), "mixed chart types");
+    Check(std::count_if(m.shelves.begin(), m.shelves.end(), [&](const Shelf& shelf)
+    { return shelf.kind == ShelfKind::RANKING && shelf.items == chart.items; }) == 1, "home and category chart mismatch");
+  }
+  std::cout << "PASS: separate series and movie Top 10 on Home and category tabs\n";
   for(int section : {HOME, SERIES, MOVIES})
   {
-    for(const auto& shelf : m.ShelvesFor(section))
+    const auto page = m.ShelvesFor(section);
+    Check(page.back().items.size() == 16 && std::string_view(page.back().name) == "넷플릭스의 새로운 콘텐츠", "new releases missing");
+    for(const auto& shelf : page)
     {
       std::set<int> unique;
       for(int id : shelf.items)
@@ -220,6 +314,7 @@ void CheckLongShelves(const Catalog& catalog)
   const auto id = m.Selected();
   Check(id == static_cast<int>(catalog.items.size()) - 1, "last sample ID");
   m.Key("Return");
+  if(m.action == BrowseModel::EPISODES) m.Key("Down");
   m.Key("Return");
   m.RecordPlayback(40, 1234);
   m.Key("Escape");
@@ -227,6 +322,53 @@ void CheckLongShelves(const Catalog& catalog)
   Check(m.ResumeMs() == 1234 && m.profiles[1].resumeMs.at(id) == 0, "sample profile isolation");
   Check(m.shelves.at(1).items.back() == id && m.User().trailers.front() == id, "sample history");
   std::cout << "PASS: 200 distinct recommendations, genre tabs, sample artwork, detail return and profile state\n";
+}
+
+void CheckEpisodes(const Catalog& catalog)
+{
+  BrowseModel m(catalog);
+  int series = 0;
+  for(int id = 0; id < static_cast<int>(catalog.items.size()); ++id)
+  {
+    const auto& item = catalog.items[id];
+    m.OpenTab(item.movie ? MOVIES : SERIES);
+    const auto& row = m.shelves.front().items;
+    const auto position = std::find(row.begin(), row.end(), id);
+    Check(position != row.end(), "missing title in genre tab: " + item.name);
+    m.column = static_cast<int>(position - row.begin());
+    m.Key("Return", true);
+    m.Key("Down", true);
+    if(item.episodes.empty())
+    {
+      Check(m.action == BrowseModel::SAVE, "movie should skip episodes");
+      continue;
+    }
+    ++series;
+    Check(!item.movie && m.action == BrowseModel::EPISODES, "series episode button");
+    Check(item.info.find("시즌 " + std::to_string(item.episodes.size()) + "개") != std::string::npos, "season label for " + item.name);
+    m.Key("Return", true);
+    Check(m.focus == BrowseModel::EPISODE_LIST && !m.episodeColumn, "season focus");
+    for(size_t i = 0; i < item.episodes.size(); ++i)
+    {
+      Check(m.pendingEpisode.season == static_cast<int>(i), "season index");
+      m.Key("Right");
+      for(int j = 0; j <= item.episodes[i]; ++j) m.Key("Down");
+      Check(m.pendingEpisode.number == item.episodes[i] - 1, "episode bound");
+      if(i + 1 < item.episodes.size())
+      {
+        m.Key("Left");
+        m.Key("Down");
+        Check(m.pendingEpisode.number == 0, "season change resets episode");
+      }
+    }
+    m.Key("Return");
+    Check(m.focus == BrowseModel::DETAIL && m.currentEpisode.number == item.episodes.back() - 1, "choose episode");
+    for(const auto* key : {"Return", "Right", "Up", "Escape"}) m.Key(key);
+    Check(m.focus == BrowseModel::DETAIL && m.currentEpisode.number == item.episodes.back() - 1, "cancel episode change");
+    m.Key("Escape");
+    Check(m.focus == BrowseModel::CONTENT && m.Selected() == id && !m.ResumeMs(), "return without playback");
+  }
+  std::cout << "PASS: season selection, episode bounds, cancel and return for " << series << " series\n";
 }
 
 void Exercise()
@@ -239,7 +381,10 @@ void Exercise()
   std::cout << "Catalog: " << (catalog.local ? "local" : "synthetic") << ", " << catalog.items.size() << " titles\n";
   CheckSearch(catalog);
   CheckProfiles(catalog);
+  CheckRatings(catalog);
+  CheckWatching(catalog);
   CheckLongShelves(catalog);
+  CheckEpisodes(catalog);
   BrowseModel m(catalog);
   Check(m.row == -1, "home hero");
   m.Key("Down");
@@ -253,9 +398,13 @@ void Exercise()
   m.Key("Escape");
   Check(m.focus == BrowseModel::DETAIL && m.action == BrowseModel::PLAY, "return from player");
   m.Key("Down", true);
+  Check(m.action == BrowseModel::EPISODES, "focus episodes");
+  m.Key("Down", true);
   Check(m.action == BrowseModel::SAVE, "focus My List");
   m.Key("Up", true);
+  m.Key("Up", true);
   Check(m.action == BrowseModel::PLAY, "focus Play");
+  m.Key("Down", true);
   m.Key("Down", true);
   m.Key("Return");
   m.Key("Escape");
@@ -304,6 +453,7 @@ void Exercise()
       Check(m.column == 0 && m.Selected() == id, "one-item shelf");
     }
     m.Key("Return");
+    if(m.action == BrowseModel::EPISODES) m.Key("Down");
     m.Key("Return");
     Check(m.User().saved.size() == remaining - 1 && !m.Saved() && m.Selected() == id, "remove title");
     m.Key("Escape");

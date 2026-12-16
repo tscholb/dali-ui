@@ -23,7 +23,7 @@
 
 | 영역 | 1920 × 1080 기준 | 관찰과 구현 |
 | --- | --- | --- |
-| 상단 | 왼쪽 프로필, 중앙 검색·홈·시리즈·영화·나의 넷플릭스, 오른쪽 브랜드 위치 | [공식 영상 초반](https://www.youtube.com/watch?v=mLRbltNrEBk&t=4s)에서 선택한 메뉴는 흰 캡슐이다. 카드로 내려가면 현재 탭 표시와 입력 포커스를 구분한다. |
+| 상단 | 왼쪽 프로필, 중앙 검색·홈·시리즈·영화·나의 넷플릭스, 오른쪽 NETFLIX 글자 | [공식 영상 초반](https://www.youtube.com/watch?v=mLRbltNrEBk&t=4s)과 [TV 사용 안내](https://www.netflix.com/tudum/articles/netflix-new-homepage-layout-user-guide)를 참고했다. 메뉴를 탐색할 때는 흰 캡슐, 카드로 내려가면 현재 탭에 밑줄을 표시한다. |
 | 첫 화면 | 왼쪽 64, 위 140, 크기 1792 × 764, 모서리 반경 24 | [공식 홈 화면 예시](https://www.netflix.com/tudum/articles/netflix-new-tv-layout)에서 TV 화면 안쪽(약 984 × 554)을 기준으로 대표작 영역을 약 33, 72, 918 × 392로 읽어 환산했다. 아래에는 폭 316인 포스터가 최대 여섯 장 보인다. |
 | 탐색 중 선택 카드 | 왼쪽 64, 위 202, 크기 912 × 512 | [공식 사용 안내](https://www.netflix.com/tudum/articles/netflix-new-homepage-layout-user-guide)를 참고해 흰 테두리, 왼쪽 아래 작품 로고, 오른쪽 아래 상태 배지를 둔다. |
 | 이웃 카드 | 기본 316 × 512, 로컬 366 × 512, 간격 18 | 두 장과 다음 카드 일부가 보인다. 세로 300 × 420 이미지에 인쇄된 제목을 보존하도록 로컬 모드의 폭을 조정했다. |
@@ -31,7 +31,10 @@
 | 나의 넷플릭스 | [18~23초](https://www.youtube.com/watch?v=mLRbltNrEBk&t=18s) | [찜한 리스트](https://help.netflix.com/ko/node/10523)와 시청 중인 콘텐츠를 분리했다. 좋아요, 알림 설정, 시청한 예고편도 프로필별로 관리한다. |
 | 검색 | [52초 부근](https://www.youtube.com/watch?v=mLRbltNrEBk&t=52s) | 왼쪽에는 한글·초성 검색과 장르 필터, 오른쪽에는 4열 2행의 결과를 둔다. 키 배치와 열 수는 샘플 설정이다. |
 | 프로필 | [삼성 TV 안내](https://help.netflix.com/ko/node/23876) | 상단 메뉴에서 검색 왼쪽으로 이동하면 선택할 수 있다. 세 프로필은 로컬 예시다. 고객 지원과 실제 계정 전환은 제공하지 않는다. |
-| TOP 10과 시청 기록 | [TV 탐색 안내](https://www.netflix.com/tudum/articles/netflix-new-homepage-layout-user-guide) | 기본 12편 중 10편에 예시 순위를 붙였다. 시청 중인 행은 빨간 진행 막대와 선택한 작품의 시청 비율을 표시한다. |
+| TOP 10 | [시리즈와 영화 순위](https://help.netflix.com/ko/node/116472) | 홈은 시리즈와 영화를 각각 10편씩 표시한다. 시리즈·영화 탭도 해당 순위를 공유한다. 순위는 샘플에 고정한 예시다. |
+| 넷플릭스의 새로운 콘텐츠 | [TV 탐색 안내](https://help.netflix.com/ko/node/321880164349028) | 홈·시리즈·영화에 해당하는 가상 작품을 등록 순서의 역순으로 최대 16편 표시한다. 실제 공개 일자와는 무관하다. |
+| 시청 중인 콘텐츠 | [TV에서 삭제](https://help.netflix.com/ko/node/115312) · [삭제 취소](https://about.netflix.com/en/news/now-you-can-easily-tidy-up-your-continue-watching-row-on-all-devices) | 선택한 카드에 시청 비율을 표시하고 예고편의 재생 위치가 있으면 시간을 덧붙인다. 상세에서 삭제와 취소를 할 수 있다. 삭제하면 해당 프로필의 홈과 나의 넷플릭스에서 숨기고 이어보기 위치는 보존한다. |
+| 평가 | [한국어 평가 문구](https://help.netflix.com/ko/node/9898) · [TV용 세 가지 평가](https://about.netflix.com/en/news/two-thumbs-up-even-better-recommendations) | 상세 화면에서 평가에 포커스를 두면 세 가지 선택지가 펼쳐진다. 좌우로 이동하고 같은 평가를 다시 선택하면 해제한다. 평가 버튼의 크기와 키 동작은 샘플 설계다. |
 
 ## 긴 목록 테스트
 
@@ -63,3 +66,18 @@
 | 홈 상태만 보존하고 이미지 뷰 분리 후 실행 | 절약한 이미지 비용, 복귀 시 재로딩과 첫 프레임 지연 |
 
 프로세스 분리만으로 전체 메모리가 줄어들지는 않는다. 공유 라이브러리 중복 계산을 줄이기 위해 각 프로세스의 PSS도 함께 본다. 텍스처 픽셀 용량은 논리 추정치로 기록하고 GPU 실측과 구분한다.
+
+## 시리즈의 시즌 및 회차
+
+[넷플릭스 고객센터](https://help.netflix.com/ko/node/125348)는 상세 화면의 회차 및 다른 영상 또는 에피소드 및 정보에서 시즌을 고르는 방법을 안내한다. [오징어 게임 한국어 작품 페이지](https://www.netflix.com/kr/title/81040344)에는 전체 시즌 수와 시즌별 회차가 따로 표시된다. 두 열의 위치와 화면에 보이는 최대 7개 행은 샘플에서 정한 값이다. 삼성 TV 실기기에서 메뉴 위치와 한글 문구를 추가로 대조해야 한다.
+
+작품 ID로 회차 수를 연결한다. 공개 샘플의 가상 시리즈는 표시된 시즌마다 8화로 구성한다. 시즌과 회차를 확정한 값은 해당 상세 화면에 머무는 동안만 유지한다. 미리보기와 예고편은 작품 단위이며 회차별 본편은 포함하지 않는다.
+
+| 로컬 카탈로그 작품 | 시즌별 회차 수 |
+| --- | --- |
+| [오징어 게임](https://www.justwatch.com/us/tv-show/squid-game) | 9, 7, 6 |
+| [아리스 인 보더랜드](https://www.justwatch.com/kr/TV-프로그램/ariseu-in-bodeoraendeu) | 8, 8, 6 |
+| [스위트홈](https://www.justwatch.com/kr/TV-프로그램/seuwiteuhom) | 10, 8, 8 |
+| [지옥](https://www.justwatch.com/kr/TV-프로그램/jiog) | 6, 6 |
+| [3%](https://www.justwatch.com/us/tv-show/3) | 8, 10, 8, 7 |
+| [데블스 플랜](https://www.justwatch.com/us/tv-show/the-devils-plan) | 12, 12, 14 |

@@ -285,20 +285,25 @@ private:
     constexpr float widths[]  = {76, 130, 176, 140, 286};
     for(int i = 0; i < static_cast<int>(tabs.size()); ++i)
     {
-      const bool  focused = model.focus == BrowseModel::MENU && model.cursor == i;
-      const float x       = centers[i] - widths[i] / 2;
-      if(focused || (i == model.tab && model.focus != BrowseModel::MENU))
-        Box(x, 32, widths[i], 76, white, 38, focused ? 1.f : .15f);
+      const bool  tabFocused = model.focus == BrowseModel::MENU && model.cursor == i;
+      const float x          = centers[i] - widths[i] / 2;
+      if(tabFocused)
+        Box(x, 32, widths[i], 76, white, 38).SetName("tab-focus");
+      else if(i == model.tab && model.focus == BrowseModel::CONTENT)
+      {
+        constexpr float lines[] = {36, 38, 94, 66, 192};
+        Box(centers[i] - lines[i] / 2, 100, lines[i], 4, white, 2).SetName("tab-underline");
+      }
       if(i == SEARCH)
       {
         if(!search) search = Photo(std::string(RESOURCES_DIR) + "ui/nav-search.png", 34, 34, true);
-        search.SetImageColor(ColorOf(focused ? ink : white));
+        search.SetImageColor(ColorOf(tabFocused ? ink : white));
         Decorate(search, centers[i] - 17, 53, 34, 34);
       }
       else
-        LabelAt(tabs[i], x, 32, widths[i], 76, 29, focused ? ink : white, true, true);
+        LabelAt(tabs[i], x, 32, widths[i], 76, 29, tabFocused ? ink : white, true, true);
     }
-    LabelAt("N", 1805, 26, 58, 88, 60, 0xe50914, true, true);
+    LabelAt("NETFLIX", 1686, 32, 180, 76, 39, 0xe50914, true, true).SetName("brand");
     parent = canvas;
   }
 
@@ -382,8 +387,8 @@ private:
       if(i == searchPanel.filter) LabelAt("✓", margin + 503, y, 52, 62, 24, hot ? ink : white, true, true);
     }
 
-    const std::string heading = searchPanel.filter ? searchPanel.categories[searchPanel.filter] : (keys.input.empty() ? "추천 콘텐츠" : "검색 결과");
-    LabelAt(heading + "   ·   " + std::to_string(count) + "편", 700, 153, 1156, 68, 32, white, true);
+    const std::string resultHeading = searchPanel.filter ? searchPanel.categories[searchPanel.filter] : (keys.input.empty() ? "추천 콘텐츠" : "검색 결과");
+    LabelAt(resultHeading + "   ·   " + std::to_string(count) + "편", 700, 153, 1156, 68, 32, white, true);
     if(!count)
     {
       LabelAt("일치하는 작품이 없습니다.", 700, 485, 1156, 70, 38, white, true, true);
@@ -412,19 +417,30 @@ private:
     }
   }
 
+  static std::string RatingText(Rating rating)
+  {
+    switch(rating)
+    {
+      case Rating::DISLIKE: return "맘에 안 들어요";
+      case Rating::LIKE:    return "좋아요";
+      case Rating::LOVE:    return "최고예요!";
+      default:              return "평가하기";
+    }
+  }
+
   std::string Callout(ShelfKind kind) const
   {
     const auto& user = model.User();
     const int   id   = model.Selected();
-    if(kind == ShelfKind::WATCHING) return std::to_string(user.percent[id]) + "% 시청";
     if(kind == ShelfKind::RANKING) return "오늘의 TOP 10";
     if(kind == ShelfKind::TRAILERS) return "시청한 예고편";
     if(kind == ShelfKind::REMINDERS) return "✓  알림 설정";
-    if(kind == ShelfKind::LIKED) return "✓  좋아요";
+    if(kind == ShelfKind::LIKED) return "✓  " + RatingText(model.CurrentRating());
     if(kind == ShelfKind::SAVED) return "✓  내가 찜한 작품";
     if(!catalog.items[id].callout.empty()) return catalog.items[id].callout;
     if(model.Saved()) return "✓  내가 찜한 작품";
-    if(model.In(user.liked)) return "✓  좋아요";
+    const auto rating = model.CurrentRating();
+    if(rating == Rating::LIKE || rating == Rating::LOVE) return "✓  " + RatingText(rating);
     if(model.In(user.reminders)) return "✓  알림 설정";
     return SearchPanel::Genre(catalog.items[id]) + " 추천";
   }
@@ -607,13 +623,33 @@ private:
 #endif
   }
 
-  void DetailButton(const char* name, const char* text, float y, bool selected)
+  void DetailButton(const char* name, const std::string& text, float y, bool selected, float height,
+                    float x = 68, float width = 460, float size = 29)
   {
     auto button = View::New();
     button.SetName(name);
     button.SetBackgroundColor(selected ? ColorOf(white) : ColorOf(0x444448, .86f));
-    Decorate(button, 68, y, 460, 80, 12);
-    LabelAt(text, 68, y, 460, 80, 29, selected ? ink : white, true, true);
+    Decorate(button, x, y, width, height, 12);
+    LabelAt(text, x, y, width, height, size, selected ? ink : white, true, true);
+  }
+
+  void RatingButtons(float y, float height)
+  {
+    const auto current = model.CurrentRating();
+    if(model.action != BrowseModel::LIKE)
+    {
+      DetailButton("like", (current == Rating::NONE ? "" : "✓  ") + RatingText(current), y, false, height);
+      return;
+    }
+    float x = 68;
+    for(auto rating : {Rating::DISLIKE, Rating::LIKE, Rating::LOVE})
+    {
+      const float width = rating == Rating::DISLIKE ? 240 : (rating == Rating::LIKE ? 146 : 180);
+      const auto  text  = (rating == current ? "✓  " : "") + RatingText(rating);
+      const bool  hot   = model.ratingCursor == rating;
+      DetailButton(hot ? "rating-focus" : "rating-option", text, y, hot, height, x, width, 26);
+      x += width + 10;
+    }
   }
 
   void RestoreDetailUi()
@@ -759,6 +795,41 @@ private:
     }
   }
 
+  void EpisodeList()
+  {
+    const auto& counts = model.Seasons();
+    const auto& choice = model.pendingEpisode;
+    const int total = counts[choice.season];
+    Box(0, 0, 1920, 1080, ink, 0, .84f).SetName("episode-list");
+    Fade(0, 0, 1360, 1080, true, 1.f, 0.f);
+    TitleMark(78, 240, 540, 147);
+    LabelAt("시즌 및 회차", 78, 298, 530, 64, 36, white, true);
+    for(int i = 0; i < static_cast<int>(counts.size()); ++i)
+    {
+      const float y = 396 + 94 * i;
+      const bool current = i == choice.season;
+      const bool hot = current && !model.episodeColumn;
+      if(current) Box(78, y, 506, 80, hot ? white : 0x383839, 12).SetName("season-selection");
+      LabelAt("시즌 " + std::to_string(i + 1), 106, y, 245, 80, 31, hot ? ink : white, current);
+      LabelAt("회차 " + std::to_string(counts[i]) + "개", 370, y, 202, 80, 25, hot ? ink : 0xc6c6c6, false, true);
+    }
+    LabelAt("시즌 " + std::to_string(choice.season + 1), 766, 72, 680, 74, 43, white, true);
+    LabelAt(std::to_string(choice.number + 1) + " / " + std::to_string(total), 1554, 72, 207, 74, 28, 0xbdbdbd, false, true);
+    const int first = std::clamp(choice.number - 3, 0, std::max(0, total - 7));
+    for(int i = first; i < std::min(total, first + 7); ++i)
+    {
+      const float y = 175 + (i - first) * 110;
+      const bool current = i == choice.number;
+      const bool hot = current && model.episodeColumn;
+      Box(766, y, 1002, 98, hot ? white : current ? 0x393939 : 0x212122, 12, hot ? 1.f : .92f)
+        .SetName(hot ? "episode-focus" : "episode-row");
+      LabelAt(std::to_string(i + 1) + "화", 804, y, 540, 98, 32, hot ? ink : white, true);
+      if(i == model.currentEpisode.number && choice.season == model.currentEpisode.season)
+        LabelAt("선택한 회차", 1518, y, 222, 98, 25, hot ? ink : 0xd0d0d0, false, true);
+    }
+    LabelAt("회차를 선택하면 작품 상세로 돌아갑니다. 재생은 예고편만 지원합니다.", 766, 965, 1090, 54, 24, 0xcfcfcf);
+  }
+
   void Hero(bool detail)
   {
     const auto& title = catalog.items[model.Selected()];
@@ -769,6 +840,12 @@ private:
       detailUi.SetName("detail-ui");
       Decorate(detailUi, 0, 0, 1920, 1080);
       parent = detailUi;
+      if(model.focus == BrowseModel::EPISODE_LIST)
+      {
+        EpisodeList();
+        parent = canvas;
+        return;
+      }
 #ifdef NETFLIX_TV_VIDEO
       if(detailPreview)
       {
@@ -783,21 +860,40 @@ private:
       TitleMark(68, 406, 690, 215);
       LabelAt(title.info, 68, 436, 1100, 52, 28, white, true);
       LabelAt(title.story, 68, 505, 935, 102, 31, 0xeeeeee, false, false, true);
-      const bool resume = CanPlay() && model.ResumeMs() > 0;
-      float      y      = resume ? 606 : 640;
-      if(CanPlay())
+      const bool  playable   = CanPlay();
+      const bool  resume     = playable && model.ResumeMs() > 0;
+      const bool  series     = !title.episodes.empty();
+      const bool  watching   = model.FromWatching();
+      const int   count      = 3 + playable + resume + series + watching;
+      const float buttonStep = std::min(94.f, std::floor(448.f / count));
+      const float height     = buttonStep - (count > 5 ? 10.f : 14.f);
+      float       y          = count >= 5 ? 606.f : 640.f;
+      if(playable)
       {
-        DetailButton("play", resume ? "▶  이어서 재생" : "▶  재생", y, model.action == BrowseModel::PLAY);
-        y += 94;
+        DetailButton("play", resume ? "▶  이어서 재생" : "▶  예고편 재생", y, model.action == BrowseModel::PLAY, height);
+        y += buttonStep;
         if(resume)
         {
-          DetailButton("restart", "처음부터 재생", y, model.action == BrowseModel::RESTART);
-          y += 94;
+          DetailButton("restart", "처음부터 재생", y, model.action == BrowseModel::RESTART, height);
+          y += buttonStep;
         }
       }
-      DetailButton("save", model.Saved() ? "✓  찜한 리스트에서 삭제" : "＋  찜한 리스트에 추가", y, model.action == BrowseModel::SAVE);
-      DetailButton("like", model.In(model.User().liked) ? "✓  좋아요 취소" : "좋아요", y + 94, model.action == BrowseModel::LIKE);
-      DetailButton("remind", model.In(model.User().reminders) ? "✓  알림 해제" : "알림 설정", y + 188, model.action == BrowseModel::REMIND);
+      if(series)
+      {
+        const auto& choice = model.currentEpisode;
+        const auto caption = "시즌 " + std::to_string(choice.season + 1) + " · " + std::to_string(choice.number + 1) + "화     회차 보기";
+        DetailButton("episodes", caption, y, model.action == BrowseModel::EPISODES, height);
+        y += buttonStep;
+      }
+      DetailButton("save", model.Saved() ? "✓  찜한 리스트에서 삭제" : "＋  찜한 리스트에 추가", y, model.action == BrowseModel::SAVE, height);
+      RatingButtons(y + buttonStep, height);
+      DetailButton("remind", model.In(model.User().reminders) ? "✓  알림 해제" : "알림 설정", y + 2 * buttonStep, model.action == BrowseModel::REMIND, height);
+      if(watching)
+      {
+        const bool hidden = model.User().hiddenFromWatching[model.Selected()];
+        DetailButton(hidden ? "undo-remove" : "remove-watching", hidden ? "삭제 취소" : "시청 중인 콘텐츠에서 삭제",
+                     y + 3 * buttonStep, model.action == BrowseModel::REMOVE_WATCHING, height);
+      }
       parent = canvas;
       return;
     }
@@ -876,11 +972,15 @@ private:
       else if(selected)
       {
         Fade(0, 222, w, 290, false, 0.f, .90f, 14);
-        TitleMark(30, 471, t.logo.empty() ? 600 : 485, 122);
-        const auto text  = Callout(shelf.kind);
-        auto       badge = LabelAt(text, w - 254, 425, 226, 54, text.size() > 24 ? 21 : 23, white, true, true);
-        badge.SetCornerRadius(8 * scale);
-        badge.SetBackgroundColor(ColorOf(ink, .8f));
+        const bool watching = shelf.kind == ShelfKind::WATCHING;
+        TitleMark(30, watching ? 415 : 471, t.logo.empty() ? 600 : 485, 122);
+        if(!watching)
+        {
+          const auto text  = Callout(shelf.kind);
+          auto       badge = LabelAt(text, w - 254, 425, 226, 54, text.size() > 24 ? 21 : 23, white, true, true);
+          badge.SetCornerRadius(8 * scale);
+          badge.SetBackgroundColor(ColorOf(ink, .8f));
+        }
       }
       else if(t.logo.empty())
       {
@@ -894,7 +994,22 @@ private:
         LabelAt(std::to_string(index + 1), w - 92, 1, 72, 80, 48, white, true, true).SetName("rank-number");
       }
       if(!peek && shelf.kind == ShelfKind::WATCHING)
-        Progress(22, h - 23, w - 44, model.User().percent[id]);
+      {
+        const int percent = model.User().percent[id];
+        // Keep the bar legible on bright posters. Only the focused card
+        // has a caption, and only actual playback has a saved timestamp.
+        const float top = h - (selected ? 78.f : 34.f);
+        Box(0, top, w, h - top, ink, 0, .87f);
+        Progress(22, top + 13, w - 44, percent);
+        if(selected)
+        {
+          std::string caption = std::to_string(percent) + "% 시청";
+          const int seconds = model.ResumeMs() / 1000;
+          if(seconds > 0)
+            caption += "   ·   " + std::to_string(seconds / 60) + (seconds % 60 < 10 ? ":0" : ":") + std::to_string(seconds % 60) + "부터 이어보기";
+          LabelAt(caption, 22, top + 23, w - 44, 50, 24, white, true, true).SetName("watch-position");
+        }
+      }
       parent = canvas;
       x += w + gap;
     }
@@ -948,7 +1063,7 @@ private:
     }
     for(auto& entry : cards)
       entry.second.used = sameShelf && std::get<1>(entry.first) == model.row + 1;
-    const bool detail  = model.focus == BrowseModel::DETAIL || playing;
+    const bool detail  = model.focus == BrowseModel::DETAIL || model.focus == BrowseModel::EPISODE_LIST || playing;
     const bool picking = model.focus == BrowseModel::PROFILES;
     if(picking)
       ProfilePicker();

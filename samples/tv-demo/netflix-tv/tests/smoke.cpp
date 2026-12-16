@@ -162,6 +162,9 @@ void Exercise()
 
   auto hero = run("", 0, 0, 6);
   Require(Width(hero) == 1792.f && X(hero) == 64.f, "Hero geometry");
+  auto menu = [&] { return Find(canvas, "navigation").at(0); };
+  Require(Find(menu(), "tab-underline").size() == 1 && Find(menu(), "tab-focus").empty() &&
+          Find(menu(), "brand").size() == 1, "Header on Home");
   if(NetflixTv::Setting("NETFLIX_TV_IMAGE_AUDIT") == "1")
   {
     std::set<std::string> paths, seen, previous;
@@ -239,6 +242,24 @@ void Exercise()
   }
   run("Home", 0, 0, 6);
   std::cout << "PASS: two-title wrap and single-title preview continuity\n";
+  // Use the family profile's movie, leaving the main profile's history untouched.
+  run("Down", 1, 3, 3);
+  run("Down", 1, 2, 6);
+  auto watchingDetail = run("Return", 1, 0, 0);
+  auto watchingPanel = [&] { return Find(watchingDetail, "detail-ui").at(0); };
+  for(int i = 0; i < 7; ++i) send("Down");
+  settle("remove watching");
+  auto remove = Find(watchingPanel(), "remove-watching").at(0);
+  Require(remove.GetCurrentProperty<Vector3>(Actor::Property::POSITION).y +
+            remove.GetCurrentProperty<Vector3>(Actor::Property::SIZE).y <= 1080.f, "Removal outside screen");
+  run("Return", 1, 0, 0);
+  Require(Find(watchingPanel(), "undo-remove").size() == 1, "Missing removal undo");
+  run("Return", 1, 0, 0);
+  Require(Find(watchingPanel(), "remove-watching").size() == 1, "Unable to undo removal");
+  run("Return", 1, 0, 0);
+  run("Escape", 3, 1, 6);
+  run("Home", 0, 0, 6);
+  std::cout << "PASS: remove and undo from detail, focus moves to next item\n";
   send("Escape");
   send("Left");
   send("Left");
@@ -250,10 +271,10 @@ void Exercise()
   send("Return");
   settle("search");
   Require(Find(canvas, "key-focus").size() == 1 && Find(canvas, "result").size() == 8, "Keyboard and result grid");
-  auto still = Find(canvas, "result").at(0).GetChildAt(0);
+  auto searchPoster = Find(canvas, "result").at(0).GetChildAt(0);
   send("Right");
   settle("keyboard navigation");
-  Require(Find(canvas, "result").at(0).GetChildAt(0) == still, "Keyboard navigation reloaded a poster");
+  Require(Find(canvas, "result").at(0).GetChildAt(0) == searchPoster, "Keyboard navigation reloaded a poster");
   send("Tab");
   send("Down");
   send("Down");
@@ -450,13 +471,43 @@ void Exercise()
     Require(Find(panel(), "restart").size() == 1, "Missing restart after watching part of the trailer");
     run("Down", 2, 0, 0);
     run("Down", 2, 0, 0);
-    std::cout << "PASS: full trailer, pause, resume, focus loss, back to detail and My List\n";
+    std::cout << "PASS: full trailer, pause, resume, focus loss and back to detail\n";
   }
   else
 #endif
     Require(Find(panel(), "play").empty() && Find(detail, "detail-video").empty(), "Unexpected playback without a playable trailer");
+  Require(Find(panel(), "episodes").size() == 1, "Missing episode action for series");
   run("Return", 2, 0, 0);
+  Require(Find(panel(), "episode-list").size() == 1 && Find(detail, "detail-video").empty(), "Episode list must release the trailer");
+  run("Down", 2, 0, 0);
+  run("Right", 2, 0, 0);
+  run("Down", 2, 0, 0);
+  Require(Find(panel(), "episode-focus").size() == 1, "Episode selection");
+  run("Return", 2, 0, 0);
+  Require(Find(panel(), "episodes").size() == 1 && Find(panel(), "episode-list").empty(), "Episode selection returns to detail");
+  run("Down", 2, 0, 0);
+  run("Return", 2, 0, 0);
+  run("Down", 2, 0, 0);
+  Require(Find(panel(), "rating-option").size() == 2, "Three rating choices expected");
+  const float likeX = X(Find(panel(), "rating-focus").at(0));
+  run("Right", 2, 0, 0);
+  Require(X(Find(panel(), "rating-focus").at(0)) > likeX, "Cannot focus Love");
+  run("Return", 2, 0, 0);
+  run("Left", 2, 0, 0);
+  run("Left", 2, 0, 0);
+  Require(X(Find(panel(), "rating-focus").at(0)) < likeX, "Cannot focus Not for me");
+  run("Right", 2, 0, 0);
+  run("Return", 2, 0, 0);
+  run("Up", 2, 0, 0);
+  Require(Find(panel(), "rating-option").empty() && Find(panel(), "like").size() == 1, "Rating row did not collapse");
+  std::cout << "PASS: expand, move and collapse three rating options in details\n";
   Require(run("Escape", 2, 3, 5) == detail, "Selection changed on back");
+  run("Left", 1, 3, 5);
+  run("Return", 1, 0, 0);
+  Require(Find(canvas, "episodes").empty(), "Episode action on a movie");
+  run("Escape", 1, 3, 5);
+  detail = run("Right", 2, 3, 5);
+  std::cout << "PASS: series-only episode list, season change, episode focus and return\n";
   auto previousImage = detail.GetChildAt(0);
   send("Right");
   for(int i = 0; i < 5; ++i) frame();
@@ -474,9 +525,24 @@ void Exercise()
   active = run("", 2, 3, 5);
   Require(Width(active) == 912 && X(active) == 64, "Interrupted motion");
   run("Escape", 2, 3, 5);
+  Require(Find(menu(), "tab-underline").empty() && Find(menu(), "tab-focus").size() == 1, "Back to top menu");
   run("Right", 2, 3, 5);
   run("Down", 2, 3, 6);
-  run("Down", 7, 3, 0);
+  Require(Find(menu(), "tab-underline").size() == 1 && Find(menu(), "tab-focus").empty(), "Tab after leaving menu");
+  const NetflixTv::BrowseModel reference(catalog);
+  auto seriesChart = run("Down", 7, 3, 6);
+  Require(Find(seriesChart, "rank").size() == 1, "Missing series chart");
+  run("Down", 7, 3, 6);
+  const auto newSeries = reference.NewReleases(NetflixTv::SERIES).items.front();
+  run("Down", newSeries, 3, 0);
+  run("Escape", newSeries, 3, 0);
+  run("Right", newSeries, 3, 0);
+  run("Down", 1, 3, 6);
+  auto movieChart = run("Down", 11, 3, 6);
+  Require(Find(movieChart, "rank").size() == 1, "Missing movie chart");
+  run("Down", 9, 3, 6);
+  run("Down", reference.NewReleases(NetflixTv::MOVIES).items.front(), 3, 0);
+  std::cout << "PASS: menu focus, category charts and new releases\n";
   run("Home", 0, 0, 6);
   auto checkPosters = [&](std::initializer_list<int> ids)
   {
@@ -554,25 +620,37 @@ void Exercise()
   run("Left", 10, 3, 6);
   auto watching = run("Right", 0, 3, 6);
   Require(Width(Find(watching, "progress").at(0)) > 465 && Width(Find(watching, "progress").at(0)) < 471, "Continue watching fraction");
-  for(auto poster : Find(canvas, "poster")) Require(Find(poster, "progress").size() == 1, "Neighbor progress");
-  for(int id : NetflixTv::BrowseModel::topTen)
-  {
-    auto ranked = run(id == NetflixTv::BrowseModel::topTen.front() ? "Down" : "Right", id, 3, 6);
-    Require(Find(ranked, "rank").size() == 1 && Find(ranked, "progress").empty(), "Top 10 rank or stale progress");
-  }
+  Require(Find(watching, "watch-position").size() == 1, "Missing progress caption");
+  for(auto poster : Find(canvas, "poster"))
+    Require(Find(poster, "progress").size() == 1 && Find(poster, "watch-position").empty(), "Neighbor progress");
   auto rank = [](Actor card)
   { return Label::DownCast(Find(card, "rank-number").at(0)).GetText(); };
-  Require(rank(Find(canvas, "poster").at(0)) == "1", "Missing first rank after tenth");
-  Require(rank(run("Right", 7, 3, 6)) == "1" && rank(run("Left", 1, 3, 6)) == "10", "Rank changed across wrap");
+  auto checkRanking = [&](NetflixTv::Tab tab)
+  {
+    const auto chart = reference.TopTen(tab);
+    for(size_t i = 0; i < chart.items.size(); ++i)
+    {
+      auto ranked = run(i ? "Right" : "Down", chart.items[i], 3, 6);
+      Require(Find(ranked, "rank").size() == 1 && Find(ranked, "progress").empty(), "Top 10 rank or stale progress");
+      Require(rank(ranked) == std::to_string(i + 1).c_str(), "Wrong number on ranked selection");
+    }
+    Require(rank(Find(canvas, "poster").at(0)) == "1", "Missing first rank after tenth");
+    Require(rank(run("Right", chart.items.front(), 3, 6)) == "1" && rank(run("Left", chart.items.back(), 3, 6)) == "10", "Rank changed across wrap");
+  };
+  checkRanking(NetflixTv::SERIES);
   for(int id : {7, 10, 8, 0, 11, 3, 6, 9}) run(id == 7 ? "Down" : "Right", id, 3, 6);
   run("Right", lastSample, 3, 6);
   run("Return", lastSample, 0, 0);
   run("Escape", lastSample, 3, 6);
+  checkRanking(NetflixTv::MOVIES);
   run("Down", 10, 3, 6);
-  run("Down", 6, 3, 0);
+  run("Down", 6, 3, 6);
+  run("Down", lastSample, 3, 0);
+  run("Up", 6, 3, 6);
   run("Up", 10, 3, 6);
+  run("Up", reference.TopTen(NetflixTv::MOVIES).items.front(), 3, 6);
   run("Up", 7, 3, 6);
-  run("Up", 7, 3, 6);
+  run("Up", reference.TopTen(NetflixTv::SERIES).items.front(), 3, 6);
   run("Up", 0, 3, 6);
   run("Up", 1, 3, 5);
   for(int i = 0; i < 12; ++i)

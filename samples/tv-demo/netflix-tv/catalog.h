@@ -20,20 +20,21 @@ struct Title
   const char* info;
   const char* story;
   const char* callout{""};
+  int         seasons{0};
 };
 
 inline constexpr Title titles[] = {
-  {"cover0.jpg", "궤도 너머", "SF 모험   ·   2026   ·   시즌 1   ·   12+", "지구와 교신이 끊긴 밤, 궤도 정거장에 오래전 실종된 비행사의 신호가 도착한다.", "새 시즌"},
+  {"cover0.jpg", "궤도 너머", "SF 모험   ·   2026   ·   시즌 1개   ·   12+", "지구와 교신이 끊긴 밤, 궤도 정거장에 오래전 실종된 비행사의 신호가 도착한다.", "새 시즌", 1},
   {"cover1.jpg", "네온 시티", "범죄 스릴러   ·   2026   ·   1시간 54분   ·   15+", "서울의 마지막 심야버스에 탄 형사. 종점에 도착하기 전에 사라진 목격자를 찾아야 한다.", "인기 급상승"},
-  {"cover2.jpg", "작은 야생", "자연 다큐멘터리   ·   2025   ·   시즌 2   ·   전체관람가", "낙엽 한 장 아래에서 시작된 모험. 우리 발밑에 숨은 작은 생명들의 사계절을 만난다.", "영화제 수상작"},
+  {"cover2.jpg", "작은 야생", "자연 다큐멘터리   ·   2025   ·   시즌 2개   ·   전체관람가", "낙엽 한 장 아래에서 시작된 모험. 우리 발밑에 숨은 작은 생명들의 사계절을 만난다.", "영화제 수상작", 2},
   {"show0.jpg", "비가 그친 서울", "로맨스   ·   2026   ·   1시간 48분   ·   12+", "오래된 사진관에 맡겨진 필름 한 통. 마지막 사진에 담긴 두 사람이 십 년 만에 재회한다."},
-  {"show1.jpg", "가을의 온도", "드라마   ·   2025   ·   시즌 1   ·   12+", "고향 온실을 물려받은 자매가 서로의 비밀을 알아 가며 마지막 가을을 준비한다."},
+  {"show1.jpg", "가을의 온도", "드라마   ·   2025   ·   시즌 1개   ·   12+", "고향 온실을 물려받은 자매가 서로의 비밀을 알아 가며 마지막 가을을 준비한다.", "", 1},
   {"show2.jpg", "라스트 랩", "스포츠   ·   2025   ·   2시간 3분   ·   12+", "은퇴를 앞둔 베테랑과 첫 출전의 신인이 한 팀으로 마지막 레이스에 나선다."},
   {"show3.jpg", "모모의 숲", "가족 모험   ·   2026   ·   1시간 26분   ·   전체관람가", "잃어버린 길을 찾기 위해 모모는 밤마다 모습을 바꾸는 숲으로 들어간다."},
-  {"show4.jpg", "달빛 연서", "로맨스   ·   2026   ·   시즌 1   ·   15+", "달이 차오를 때마다 백 년 전에서 편지가 온다. 이번에는 답장을 보낼 수 있을까?"},
-  {"show5.jpg", "북극의 밤", "자연 다큐멘터리   ·   2025   ·   시즌 1   ·   전체관람가", "여섯 달의 어둠을 견디는 북극의 생명들. 얼음 위에 첫 빛이 돌아오는 날까지 함께한다."},
+  {"show4.jpg", "달빛 연서", "로맨스   ·   2026   ·   시즌 1개   ·   15+", "달이 차오를 때마다 백 년 전에서 편지가 온다. 이번에는 답장을 보낼 수 있을까?", "", 1},
+  {"show5.jpg", "북극의 밤", "자연 다큐멘터리   ·   2025   ·   시즌 1개   ·   전체관람가", "여섯 달의 어둠을 견디는 북극의 생명들. 얼음 위에 첫 빛이 돌아오는 날까지 함께한다.", "", 1},
   {"show6.jpg", "블루 노트", "음악 드라마   ·   2025   ·   1시간 45분   ·   12+", "재즈 바의 마지막 공연을 앞두고 헤어졌던 밴드가 낡은 무대에 다시 모인다."},
-  {"show7.jpg", "그라운드", "스포츠   ·   2026   ·   시즌 1   ·   12+", "해체 위기의 축구부가 동네 사람들의 응원을 등에 업고 전국 대회에 도전한다."},
+  {"show7.jpg", "그라운드", "스포츠   ·   2026   ·   시즌 1개   ·   12+", "해체 위기의 축구부가 동네 사람들의 응원을 등에 업고 전국 대회에 도전한다.", "", 1},
   {"show8.jpg", "푸른 행성", "자연 다큐멘터리   ·   2026   ·   1시간 37분   ·   전체관람가", "한 방울의 물을 따라 산꼭대기에서 대양의 심연까지 여행한다."}};
 
 // Keep the public sample self-contained. Private media only replaces complete
@@ -45,6 +46,7 @@ struct Artwork
   float       logoRatio{1.f};
   std::string callout{};
   bool        movie{false};
+  std::vector<int> episodes{}; // Episode counts in season order.
 };
 
 inline std::string Setting(const char* name)
@@ -77,6 +79,8 @@ struct Catalog
         const auto&       t    = titles[i];
         const std::string path = std::string(RESOURCES_DIR) + "media/" + t.image;
         items[i]               = {t.name, t.info, t.story, path, path, {}, {}, {}, 1.f, t.callout};
+        items[i].movie         = !t.seasons;
+        items[i].episodes.assign(t.seasons, 8);
       }
     }
     else
@@ -111,6 +115,15 @@ private:
         fields.get();
         std::getline(fields, item.callout, '\r');
       }
+      // Match the original releases by ID. A replacement catalog must not
+      // inherit another series' episodes just because it uses the same slot.
+      if(id == "81040344") item.episodes = {9, 7, 6};
+      else if(id == "80200575") item.episodes = {8, 8, 6};
+      else if(id == "81061734") item.episodes = {10, 8, 8};
+      else if(id == "81256675") item.episodes = {6, 6};
+      else if(id == "80074220") item.episodes = {8, 10, 8, 7};
+      else if(id == "81653386") item.episodes = {12, 12, 14};
+      item.movie = item.episodes.empty() && item.info.find("시즌") == std::string::npos;
       const std::string base = root + "/" + id;
       item.wide              = base + "-wide.webp";
       item.poster            = base + "-poster.webp";
@@ -143,11 +156,13 @@ private:
         const auto& theme  = sampleThemes[index];
         const bool  film   = (index + edition) % 2;
         const int   year   = 2026 - (index + edition * 3) % 9;
+        const int   seasons = film ? 0 : 1 + (index + edition / 2) % 4;
         const auto  length = film ? "영화   ·   " + std::to_string(90 + (index * 7 + edition) % 46) + "분"
-                                  : "시즌 " + std::to_string(1 + (index + edition / 2) % 4) + "개";
+                                  : "시즌 " + std::to_string(seasons) + "개";
         Artwork     item;
         item.name   = theme.names[edition];
         item.movie  = film;
+        item.episodes.assign(seasons, 8);
         item.info   = std::string(theme.genre) + "   ·   " + std::to_string(year) + "   ·   " + length + "   ·   12+";
         item.story  = film ? theme.filmStory : theme.seriesStory;
         item.wide   = root + "show" + std::to_string(index + themes * (edition % 3)) + ".jpg";
