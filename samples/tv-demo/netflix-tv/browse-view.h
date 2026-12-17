@@ -26,16 +26,10 @@ public:
   {
   }
 
-  void Init(Application target)
+  void Mount(Window target, Application owner = {})
   {
-    application = target;
-    application.TerminateSignal().Connect(this, &BrowseView::Terminate);
-    Mount(target.GetWindow());
-  }
-
-  void Mount(Window target)
-  {
-    window = target;
+    application = owner;
+    window      = target;
     window.SetBackgroundColor(Vector4(0, 0, 0, 1));
     window.KeyEventSignal().Connect(this, &BrowseView::Key);
     window.ResizedSignal().Connect(this, &BrowseView::Resize);
@@ -95,6 +89,22 @@ public:
     return bool(motion);
   }
 
+  void DescribeMemorySample(std::ostream& line) const
+  {
+    line << " mode=ui tab=" << model.tab << " row=" << model.row << " column=" << model.column
+         << " focus=" << int(model.focus) << " moving=" << Moving() << " visible=" << shown
+         << " images=" << (images.skipImages ? "off" : catalog.astc ? "astc" : "regular")
+         << " tv_wide=" << catalog.tvWide;
+#ifdef NETFLIX_TV_VIDEO
+    line << " video=" << (disableVideo ? "off" : video.State());
+#ifdef NETFLIX_TV_TIZEN
+    line << " requested=" << (Enabled("NETFLIX_TV_UNDERLAY") ? "underlay" : "native_image");
+#endif
+#else
+    line << " video=off";
+#endif
+  }
+
   bool LogImages()
   {
     const bool shelf = model.tab != SEARCH && model.row >= 0 &&
@@ -113,11 +123,6 @@ private:
       imageTimer.TickSignal().Connect(this, &BrowseView::LogImages);
     }
     if(!imageTimer.IsRunning()) imageTimer.Start();
-  }
-
-  void Terminate(Application)
-  {
-    Unmount();
   }
 
   struct Step
@@ -649,7 +654,7 @@ private:
   void ArmPreview()
   {
 #ifdef NETFLIX_TV_VIDEO
-    if(!active || !focused || !shown || model.focus != BrowseModel::CONTENT || Setting("NETFLIX_TV_AUTOPLAY") == "0") return;
+    if(disableVideo || !active || !focused || !shown || model.focus != BrowseModel::CONTENT || Setting("NETFLIX_TV_AUTOPLAY") == "0") return;
     const auto& clip = catalog.items[model.Selected()].clip;
     if(clip.empty()) return;
     video.Arm(active->frame, clip, activeSize.x * scale, activeSize.y * scale, activeSize.z * scale);
@@ -659,7 +664,7 @@ private:
   bool CanPlay() const
   {
 #ifdef NETFLIX_TV_VIDEO
-    return model.Selected() >= 0 && !catalog.items[model.Selected()].trailer.empty();
+    return !disableVideo && model.Selected() >= 0 && !catalog.items[model.Selected()].trailer.empty();
 #else
     return false;
 #endif
@@ -1312,6 +1317,7 @@ private:
   Timer                   detailTimer;
   Animation               detailFade;
   int                     detailInputMs{};
+  const bool              disableVideo{Enabled("NETFLIX_TV_NO_VIDEO")};
   VideoPlayer             video;
 };
 } // namespace NetflixTv

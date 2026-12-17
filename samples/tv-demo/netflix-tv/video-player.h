@@ -82,6 +82,13 @@ public:
     screen.SetRequestedHeight(height);
   }
 
+  const char* State() const
+  {
+    if(!screen) return "idle";
+    if(paused) return "paused";
+    return texture ? "playing" : "pending";
+  }
+
   int PositionMs() const
   {
     return static_cast<int>(positionMs);

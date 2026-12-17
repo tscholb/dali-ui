@@ -63,6 +63,13 @@ public:
     screen.SetRequestedHeight(height);
   }
 
+  const char* State() const
+  {
+    if(!screen) return "idle";
+    if(paused) return "paused";
+    return started ? "playing" : "pending";
+  }
+
   int PositionMs() const { return elapsed; }
   int Percent() const { return duration > 0 && elapsed > 0 ? std::clamp(elapsed * 100 / duration, 1, 99) : 0; }
   bool Paused() const { return paused; }

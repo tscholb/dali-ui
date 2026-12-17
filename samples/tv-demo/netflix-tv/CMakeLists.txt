@@ -18,6 +18,12 @@ IF(NETFLIX_TV_BUILD_MOCK)
   ADD_TV_MOCK(netflix-tv-mock "${DEMO_ART}" tests/smoke.cpp)
 ENDIF()
 
+# Discover NVIDIA graphics-process counters at runtime only on desktop Linux.
+IF(NOT TIZEN AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+  TARGET_COMPILE_DEFINITIONS(netflix-tv.example PRIVATE NETFLIX_TV_NVML=1)
+  TARGET_LINK_LIBRARIES(netflix-tv.example PRIVATE ${CMAKE_DL_LIBS})
+ENDIF()
+
 # Optional desktop output for full-screen trailers only.
 OPTION(NETFLIX_TV_VIDEO "Enable local MP4 previews and trailer playback" ON)
 OPTION(NETFLIX_TV_AUDIO "Enable audio for full-screen trailers" ON)

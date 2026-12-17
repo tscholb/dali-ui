@@ -7,7 +7,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
-#include "browse-view.h"
+#include "memory-log.h"
 #include "mmplayer-source.h"
 #ifdef NETFLIX_TV_AUDIO
 #include "audio-probe.h"
@@ -86,6 +86,92 @@ void CollectArt(Actor actor, const std::set<std::string>& paths, std::set<std::s
     if(paths.count(path)) active.insert(path);
   }
   for(unsigned i = 0; i < actor.GetChildCount(); ++i) CollectArt(actor.GetChildAt(i), paths, active);
+}
+
+void TestCounters()
+{
+  using namespace NetflixTv;
+  Require(PayloadBytes(Pixel::COMPRESSED_RGBA_ASTC_8x8_KHR, 957, 504) == 120960, "8x8 ASTC rounded blocks");
+  Require(PayloadBytes(Pixel::COMPRESSED_RGBA_ASTC_6x6_KHR, 300, 420) == 56000, "6x6 ASTC poster");
+  Require(PayloadBytes(Pixel::COMPRESSED_RGBA_ASTC_4x4_KHR, 5, 7) == 64, "4x4 ASTC edge");
+  Require(PayloadBytes(Pixel::RGB888, 300, 420) == 378000, "RGB888 poster");
+  Gpu::Counters counters;
+  for(auto fd : {"3", "7"})
+  {
+    std::istringstream input("drm-driver: test\ndrm-client-id: 1\ndrm-pdev: 1:2:3\n"
+                             "drm-resident-memory: 3 MiB\ndrm-total-cycles-gpu: 99\n"
+                             "drm-shared-memory: 90 KiB\ndrm-total-memory: 4300000\n");
+    Gpu::ReadDrm(input, fd, counters);
+  }
+  const std::string key = "drm/test/1:2:3/client-1/";
+  Require(counters.size() == 3 && counters.at(key + "drm-resident-memory") == 3145728 &&
+          counters.at(key + "drm-shared-memory") == 92160 && counters.at(key + "drm-total-memory") == 4300000,
+          "DRM units, duplicate descriptors and cycle exclusion");
+  counters.clear();
+  std::istringstream unsupported("mali0 total used_pages 999\nabc 24 12\n");
+  Gpu::ReadMali(unsupported, 24, 4096, counters);
+  Require(counters.empty(), "Unsupported data must not become a GPU measurement");
+  std::istringstream mali("mali0 total used_pages 999\nkctx pid used_pages\na 24 12\nb 83 27\nc 24 3\n");
+  Gpu::ReadMali(mali, 24, 16384, counters);
+  Require(counters.size() == 1 && counters.at("mali/mali0/context-used") == 15 * 16384, "Mali PID and page size");
+  std::cout << "PASS: texture payload, DRM and Mali accounting\n";
+}
+
+// Exercise the same scene and log timer, without a physical GPU.
+void ExerciseMemory()
+{
+  using namespace NetflixTv;
+  UiTestApplication harness(1920, 1080);
+  auto window = harness.GetWindow();
+  auto root = window.GetRootLayer();
+  SampleSession session(false);
+  session.Mount(window);
+  const bool empty = Enabled("NETFLIX_TV_EMPTY");
+  const bool noImage = Enabled("NETFLIX_TV_NO_IMAGE");
+  const bool noVideo = Enabled("NETFLIX_TV_NO_VIDEO");
+  auto frame = [&]
+  {
+    harness.SendNotification();
+    harness.Render(16);
+    harness.RunIdles();
+    Test::AsyncTaskManager::ProcessAllCompletedTasks();
+  };
+  for(const char* key : {"", "Down", "Right", "Return", "Escape"})
+  {
+    if(*key)
+    {
+      auto event = KeyEvent::New();
+      event.SetKeyName(key);
+      event.SetState(KeyEvent::DOWN);
+      window.KeyEventSignal().Emit(window, event);
+    }
+    for(int i = 0; i < 50; ++i) frame();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    while(!empty && !noImage && !Ready(root))
+    {
+      Require(std::chrono::steady_clock::now() < until, "Pending image in memory test");
+      std::this_thread::sleep_for(std::chrono::milliseconds(3));
+      frame();
+    }
+    frame();
+    SceneMemory scene;
+    scene.Inspect(root);
+    Require(Find(root, "browse").empty() == empty, "Empty window must skip browse scene");
+    Require((scene.image == 0) == (noImage || empty), "Unexpected artwork in memory test");
+    if(noVideo || empty) Require(scene.videoViews == 0, "Video view in isolated run");
+    if(!empty && std::string_view(key) == "Return")
+    {
+      auto selected = Find(Find(root, "browse").at(0), "selection").at(0);
+      auto panel = Find(selected, "detail-ui").at(0);
+      if(noVideo) Require(Find(panel, "play").empty(), "Manual play offered with video off");
+    }
+    Test::EmitGlobalTimerSignal();
+    if(empty) break;
+  }
+  session.Unmount();
+  Test::EmitGlobalTimerSignal();
+  Require(Find(root, "browse").empty(), "Memory test teardown");
+  std::cout << "PASS: memory sampling and isolated scene\n";
 }
 
 void Exercise()
@@ -820,7 +906,13 @@ int main()
 {
   try
   {
-    Exercise();
+    TestCounters();
+    if(!NetflixTv::Enabled("NETFLIX_TV_IMAGE_AUDIT") &&
+       (NetflixTv::Enabled("NETFLIX_TV_EMPTY") || NetflixTv::Enabled("NETFLIX_TV_MEMORY_LOG") ||
+        NetflixTv::Enabled("NETFLIX_TV_NO_IMAGE") || NetflixTv::Enabled("NETFLIX_TV_NO_VIDEO")))
+      ExerciseMemory();
+    else
+      Exercise();
     return 0;
   }
   catch(const std::exception& e)

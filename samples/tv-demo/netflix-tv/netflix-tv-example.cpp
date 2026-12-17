@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <thread>
 #include <dali/public-api/adaptor-framework/image-loading.h>
-#include "browse-view.h"
+#include "memory-log.h"
 
 namespace NetflixTv
 {
@@ -539,6 +539,10 @@ int DALI_EXPORT_API main(int argc, char** argv)
       else if(option == "--high-res") setenv("NETFLIX_TV_HIGH_RES", "1", 1);
       else if(option == "--image-log") setenv("NETFLIX_TV_IMAGE_LOG", "1", 1);
       else if(option == "--underlay") setenv("NETFLIX_TV_UNDERLAY", "1", 1);
+      else if(option == "--memory-log") setenv("NETFLIX_TV_MEMORY_LOG", "1", 1);
+      else if(option == "--empty") setenv("NETFLIX_TV_EMPTY", "1", 1);
+      else if(option == "--no-image") setenv("NETFLIX_TV_NO_IMAGE", "1", 1);
+      else if(option == "--no-video") setenv("NETFLIX_TV_NO_VIDEO", "1", 1);
       else if(option == "--tour") tour = true;
       else if(option == "--test") test = true;
       else break;
@@ -549,6 +553,8 @@ int DALI_EXPORT_API main(int argc, char** argv)
 #ifndef NETFLIX_TV_TIZEN
     if(underlay) throw std::runtime_error("--underlay requires a Tizen build with MMPlayer video enabled");
 #endif
+    if(NetflixTv::Enabled("NETFLIX_TV_EMPTY") && (tour || test))
+      throw std::runtime_error("--empty requires a normal run without --test or --tour");
     if(test)
     {
       NetflixTv::Exercise();
@@ -565,7 +571,7 @@ int DALI_EXPORT_API main(int argc, char** argv)
         std::cout << "PASS: TV catalog and video paths\n";
       }
 #elif defined(NETFLIX_TV_VIDEO)
-      NetflixTv::TestClip();
+      if(!NetflixTv::Enabled("NETFLIX_TV_NO_VIDEO")) NetflixTv::TestClip();
 #else
       std::cout << "Video support disabled, stills only\n";
 #endif
@@ -573,8 +579,8 @@ int DALI_EXPORT_API main(int argc, char** argv)
     }
     auto app = Dali::Application::New(&argc, &argv);
     Dali::Ui::UiConfig::New().Apply();
-    NetflixTv::BrowseView view(tour);
-    app.InitSignal().Connect(&view, &NetflixTv::BrowseView::Init);
+    NetflixTv::SampleSession session(tour);
+    app.InitSignal().Connect(&session, &NetflixTv::SampleSession::Init);
     app.MainLoop();
     return 0;
   }

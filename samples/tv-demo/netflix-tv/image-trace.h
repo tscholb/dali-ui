@@ -15,10 +15,12 @@ namespace NetflixTv
 class ImageTrace : public Dali::ConnectionTracker
 {
 public:
-  const bool enabled{Setting("NETFLIX_TV_IMAGE_LOG") == "1"};
+  const bool skipImages{Enabled("NETFLIX_TV_NO_IMAGE")};
+  const bool enabled{!skipImages && Setting("NETFLIX_TV_IMAGE_LOG") == "1"};
 
   void Bind(Dali::Ui::ImageView image, const std::string& path, int row, bool created = false)
   {
+    if(skipImages) return;
     if(enabled)
     {
       if(created) image.ResourceReadySignal().Connect(this, &ImageTrace::Ready);

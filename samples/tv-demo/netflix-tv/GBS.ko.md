@@ -85,6 +85,38 @@ DALI_FPS_TRACKING=1 NETFLIX_TV_UNDERLAY=0 NETFLIX_TV_AUTOPLAY=0 "$exe"
 - `DALI_FPS_TRACKING=1`은 DALi의 업데이트 및 렌더 루프를 약 1초 간격으로 집계합니다. 영상 자체의 표시 FPS와 구분하세요. 특히 `UNDERLAY`에서 UI가 정지하면 영상 재생 중에도 DALi 프레임 수가 줄 수 있습니다. 같은 구간의 UI 프레임 간격과 영상 드롭 수를 함께 비교하세요.
 - 홈에서는 이동을 시작할 때 영상을 멈추고 포커스가 약 850ms 유지된 뒤 미리보기를 시작합니다. 미리보기를 꺼도 연속 스크롤이 60fps 대신 30fps에 고정된다면 `DALI_REFRESH_RATE=2` 또는 `DALI_MAXIMUM_RENDER_FRAME_RATE=30` 설정이 있는지 먼저 확인하세요.
 
+## 앱 안에서 GPU 메모리 비교하기
+
+같은 RPM에서 아래 명령을 **한 번에 하나씩** 실행합니다. 한 조건을 끝내면 앱을 종료하고 새 프로세스로 다음 조건을 시작합니다. TV에서는 다른 셸에서 `dlogutil | grep -F '[NetflixMemory]'`로 로그를 확인합니다. Ubuntu에서는 `./run.sh --build --memory-log`처럼 실행하면 표준 오류로 출력됩니다. 화면에 계측용 UI를 추가하지 않습니다.
+
+```sh
+exe=/usr/apps/com.samsung.dali.netflix-tv/bin/netflix-tv.example
+
+"$exe" --empty                        # 앱과 검은 창만 유지. 뒤로 가기 또는 Q로 종료
+"$exe" --no-image --no-video          # 같은 배치의 카드, 텍스트, 그라데이션
+"$exe" --no-video                     # 일반 이미지 추가
+"$exe" --astc --no-video              # 같은 화면에서 ASTC로 교체
+"$exe" --astc --memory-log            # 미리보기 재생, 기본 NATIVE_IMAGE
+"$exe" --astc --underlay --memory-log # 같은 작품으로 UNDERLAY 비교
+```
+
+- `--empty`, `--no-image`, `--no-video`는 1초 간격의 `--memory-log`를 자동으로 켭니다. 환경 변수는 각각 `NETFLIX_TV_EMPTY=1`, `NETFLIX_TV_NO_IMAGE=1`, `NETFLIX_TV_NO_VIDEO=1`, `NETFLIX_TV_MEMORY_LOG=1`입니다.
+- `--empty`는 카탈로그와 브라우저를 생성하지 않습니다. `--no-image`는 카탈로그·카드 배치를 유지하고 정적 이미지의 URL 설정을 건너뜁니다. 영상은 독립적입니다. `--no-video`는 미리보기와 수동 재생을 모두 끕니다.
+- 홈 진입, 첫 선반, 상세 진입을 구분합니다. 같은 창 크기, 행·열, 포커스에서 `moving=0 pending=0 failed=0`인 표본 여러 개를 비교합니다. 미리보기는 종료될 수 있으니 재생 구간은 `video=playing`인 표본끼리 비교합니다. `video_views`는 연결된 뷰 개수입니다.
+- `--test`는 창을 만들지 않습니다. `./run.sh --mock --no-video`는 모의 창에서 홈·이동·상세·복귀를 검사합니다. 모의 창은 실제 타이머 대신 테스트 신호를 사용하며 `gpu=mock`으로 표시합니다.
+
+| 로그 | 의미 |
+| --- | --- |
+| `pid`, `sample`, `elapsed_ms` | 프로세스와 표본 번호로 같은 시점의 로그를 연결합니다. 경과 시간은 창을 연결한 시점부터 셉니다. |
+| `gpu=reported` | 같은 표본의 `counter` 줄에서 드라이버가 보고한 `bytes`와 `MiB`를 읽습니다. |
+| `gpu=unavailable` | 현재 프로세스에서 지원하는 카운터를 읽지 못했습니다. GPU 사용량은 알 수 없으며 기존 측정 도구로 같은 조건을 비교할 수 있습니다. |
+| `image_est_B`, `text_est_B`, `other_est_B` | 현재 씬에 연결된 비영상 텍스처의 기본 레벨 추정 바이트입니다. 같은 DALi 핸들을 한 번만 셉니다. `unknown`은 크기나 포맷을 계산할 수 없어 합계에서 빠진 개수입니다. |
+| `probe_us` | 로그 출력 전까지 계측에 걸린 시간입니다. FPS 비교 시 계측 비용을 고려합니다. |
+
+드라이버와 권한에 따라 Linux DRM의 `/proc/self/fdinfo`, Mali kbase의 `gpu_memory` 중 PID별 페이지 수, 64비트 Ubuntu의 NVML 그래픽 프로세스 사용량을 읽습니다. DRM은 클라이언트와 메모리 영역별로 구분합니다. `drm-total-*`는 요청된 버퍼, `drm-resident-*`는 실제로 메모리가 할당된 버퍼, `drm-shared-*`는 공유 버퍼입니다. 이들 지표 및 여러 출처의 값은 겹칠 수 있어 더하지 않습니다.
+
+비교할 때는 같은 출처와 같은 종류의 카운터를 사용합니다. 빈 창에서 이미 보이는 값은 기본 비용을 가늠하는 기준입니다. 이미지·영상 제외 상태와 일반 이미지 상태의 차이로 정적 이미지를 추가한 영향을 봅니다. 일반 이미지와 ASTC 간 차이는 압축으로 달라진 양입니다. 씬의 추정치에는 화면 버퍼, 네이티브 영상, 밉맵, 정렬 비용, 분리된 캐시 등이 빠지므로 GPU 사용량에서 이를 빼서 특정 버퍼의 크기로 해석할 수 없습니다.
+
 ## 패키지 확인
 
 ```sh
