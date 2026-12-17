@@ -12,11 +12,11 @@ export_dir=
 while (( $# )); do
   case "$1" in
     --offline) offline=(--offline); shift ;;
-    --astc) textures=(--astc); shift ;;
+    --astc|--high-res) textures+=("$1"); shift ;;
     --base-only) base_only=(--base-only); shift ;;
     --export-dir) export_dir=$(realpath -m "$2"); shift 2 ;;
     --help|-h)
-      echo "Usage: $0 [--offline] [--base-only | --astc] [--export-dir DIR] [gbs build options, e.g. -A armv7l]"
+      echo "Usage: $0 [--offline] [--base-only | --astc [--high-res]] [--export-dir DIR] [gbs build options, e.g. -A armv7l]"
       echo "NETFLIX_TV_MEDIA selects the private cache. --offline disables media downloads."
       exit 0 ;;
     *) break ;;

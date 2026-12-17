@@ -25,6 +25,8 @@ TOOLS = HERE / "tools"
 SOURCES = json.loads((TOOLS / "sources.json").read_text(encoding="utf-8"))
 FILES = {"poster": "-poster.webp", "wide": "-wide.webp", "logo": "-logo.webp",
          "trailer": "-trailer.mp4"}
+TV_WIDE = (957, 504)
+WIDE_QUALITY = 90
 
 
 def default_dir():
@@ -205,7 +207,8 @@ def sample_files(root):
 def generate_art(root, dest):
     print("Generating 192 posters, wide stills and transparent logos...", flush=True)
     subprocess.run([sys.executable, str(TOOLS / "image-profile.py"), "--media", str(root),
-                    "--generate", str(dest)], stdout=subprocess.DEVNULL, check=True)
+                    "--generate", str(dest)], stdout=subprocess.DEVNULL, check=True,
+                   env={**os.environ, "NETFLIX_TV_ASTC": "0"})
 
 
 def prepare_art(root, work, check):
@@ -242,6 +245,61 @@ def prepare_art(root, work, check):
     return files
 
 
+def encode_tv_wide(source, target):
+    # Match the TV aspect ratio without stretching or changing the source cache.
+    try:
+        from PIL import Image, ImageOps
+    except ImportError as error:
+        raise ValueError("TV wide preparation requires python3-pil with WebP support") from error
+    with Image.open(source) as image:
+        if image.format != "WEBP":
+            raise ValueError(f"Expected a WebP wide still: {source}")
+        wide = ImageOps.fit(image, TV_WIDE, method=getattr(Image, "Resampling", Image).LANCZOS)
+        wide.save(target, format="WEBP", quality=WIDE_QUALITY)
+    with Image.open(target) as result:
+        if result.format != "WEBP" or result.size != TV_WIDE:
+            raise ValueError(f"Invalid TV wide output for {source}")
+        result.load()
+
+
+def prepare_tv_wide(root, work, originals, check):
+    dest = root / "tv-wide"
+    stamp = root / ".tv-wide.sha256"
+    if any(path.is_symlink() for path in (dest, dest / "samples", stamp)):
+        raise ValueError("Refusing to follow a TV wide cache symlink")
+    previous = json.loads(stamp.read_text()) if stamp.is_file() else {}
+    sources = [name for name in originals if name.endswith("-wide.webp")]
+    if len(sources) != 204:
+        raise ValueError("TV wide preparation needs the full 204-title catalog")
+
+    def convert(name):
+        relative = "tv-wide/" + name
+        output = root / relative
+        if output.is_symlink():
+            raise ValueError(f"Invalid TV wide path: {relative}")
+        recipe = [originals[name], *TV_WIDE, WIDE_QUALITY]
+        cached = digest(output)
+        if cached and previous.get(relative) == recipe + [cached]:
+            return relative, recipe + [cached]
+        if check:
+            raise ValueError(f"Missing, stale or damaged {relative}. Run --offline to rebuild")
+        temp = work / relative
+        temp.parent.mkdir(parents=True, exist_ok=True)
+        encode_tv_wide(root / name, temp)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temp.replace(output)
+        return relative, recipe + [digest(output)]
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+        records = dict(pool.map(convert, sorted(sources)))
+    if not check and records != previous:
+        temp = work / stamp.name
+        temp.write_text(json.dumps(records, sort_keys=True))
+        temp.replace(stamp)
+    print(f"TV wide: {len(records)} WebP stills at {TV_WIDE[0]}x{TV_WIDE[1]}")
+    return {name: entry[-1] for name, entry in records.items()}
+
+
 def encode_astc(source, target, block):
     # Use a lossless intermediate. astcenc does not read WebP directly.
     encoder = os.getenv("ASTCENC", "astcenc")
@@ -267,25 +325,32 @@ def encode_astc(source, target, block):
             raise ValueError(f"Invalid ASTC output for {source}")
 
 
-def prepare_astc(root, work, originals, check):
+def prepare_astc(root, work, originals, check, high_res=False):
     # Only convert the full, verified local catalog and the two UI images.
     # Keep the cache manifest on the host, never in the TV package.
     dest = root / "astc"
     stamp = root / ".astc.sha256"
-    for path in (dest, dest / "samples", dest / "ui", stamp):
+    for path in (dest, dest / "samples", dest / "ui", dest / "tv-wide", dest / "tv-wide/samples", stamp):
         if path.is_symlink():
             raise ValueError(f"Refusing an ASTC cache symlink: {path}")
     previous = json.loads(stamp.read_text()) if stamp.is_file() else {}
-    images = {name: (root / name, sha) for name, sha in originals.items() if name.endswith(".webp")}
+    images = {name: (root / name, sha) for name, sha in originals.items()
+              if name.endswith(".webp") and
+              (high_res or name.startswith("tv-wide/") or not name.endswith("-wide.webp"))}
     for icon in ("ui/nav-search.png", "ui/nav-smile.png"):
         source = HERE.parent / "tv-home/res" / icon
         images[icon] = (source, digest(source))
-    if len(images) != 614:
-        raise ValueError("ASTC needs 612 local artworks and 2 UI icons")
+    if len(images) != (818 if high_res else 614):
+        raise ValueError("ASTC needs the full TV catalog and 2 UI icons")
 
     def convert(name):
         source, sha = images[name]
-        block = 4 if name.endswith(("-logo.webp", ".png")) else 6
+        if name.startswith("tv-wide/"):
+            block = 8
+        elif name.endswith(("-logo.webp", ".png")):
+            block = 4
+        else:
+            block = 6
         relative = "astc/" + str(Path(name).with_suffix(".astc"))
         output = root / relative
         if not sha or output.is_symlink():
@@ -304,12 +369,18 @@ def prepare_astc(root, work, originals, check):
 
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
         records = dict(pool.map(convert, sorted(images)))
-    if not check and records != previous:
+    # A TV-only run must not discard cached hashes for optional 6x6 wides.
+    updated = {**previous, **records}
+    if not check and updated != previous:
         temp = work / stamp.name
-        temp.write_text(json.dumps(records, sort_keys=True))
+        temp.write_text(json.dumps(updated, sort_keys=True))
         temp.replace(stamp)
-    total = sum((root / name).stat().st_size - 16 for name in records)
-    print(f"ASTC: {len(records)} textures, {total / 1048576:.2f} MiB payload (sum across catalog)")
+    sizes = {name: (root / name).stat().st_size - 16 for name in records}
+    total = sum(size for name, size in sizes.items() if "tv-wide/" in name or not name.endswith("-wide.astc"))
+    print(f"TV ASTC: 614 textures, {total / 1048576:.2f} MiB payload (sum across catalog)")
+    if high_res:
+        total = sum(size for name, size in sizes.items() if "tv-wide/" not in name)
+        print(f"High-res ASTC: 614 textures, {total / 1048576:.2f} MiB payload (sum across catalog)")
     return {name: entry[2] for name, entry in records.items()}
 
 
@@ -319,12 +390,15 @@ def main():
     parser.add_argument("--check", action="store_true", help="verify offline without changing the cache")
     parser.add_argument("--offline", action="store_true", help="verify existing originals without downloading")
     parser.add_argument("--astc", action="store_true", help="include pre-encoded ASTC textures alongside originals")
+    parser.add_argument("--high-res", action="store_true", help="with --astc, also prepare original-size 6x6 wides")
     parser.add_argument("--base-only", action="store_true", help="prepare or check just the 61 base files")
     parser.add_argument("--print-dir", action="store_true", help="print the selected cache directory and exit")
     parser.add_argument("--stage", type=Path, help="copy only verified files into a new private GBS input directory")
     args = parser.parse_args()
     if args.astc and args.base_only:
         parser.error("--astc requires the full catalog, omit --base-only")
+    if args.high_res and not args.astc:
+        parser.error("--high-res only needs preparation with --astc. Original WebPs are always kept.")
     root = args.output.expanduser().resolve()
     if args.print_dir:
         print(root)
@@ -339,8 +413,9 @@ def main():
         files = prepare(root, Path(tmp), args.check or args.offline)
         if not args.base_only:
             files.update(prepare_art(root, Path(tmp), args.check or args.offline))
+            files.update(prepare_tv_wide(root, Path(tmp), files, args.check))
         if args.astc:
-            files.update(prepare_astc(root, Path(tmp), files, args.check))
+            files.update(prepare_astc(root, Path(tmp), files, args.check, args.high_res))
     if args.stage:
         outside_git(args.stage.resolve())
         args.stage.mkdir(mode=0o700)

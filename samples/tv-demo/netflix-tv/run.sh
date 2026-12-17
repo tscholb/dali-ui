@@ -10,6 +10,7 @@ From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-demo/netflix-tv/run.sh --build       Build and open a 1920x1080 window
   ./samples/tv-demo/netflix-tv/run.sh --prepare --build --test   Restore all media and verify the app
   ./samples/tv-demo/netflix-tv/run.sh --astc --build --test      Use the full local ASTC catalog
+  ./samples/tv-demo/netflix-tv/run.sh --high-res --astc --test   Compare original 1279x585 ASTC 6x6 stills
   ./samples/tv-demo/netflix-tv/run.sh --prepare --astc --build  Restore media, encode ASTC and open
   ./samples/tv-demo/netflix-tv/run.sh --test        Check navigation without a display
   ./samples/tv-demo/netflix-tv/run.sh --mock        Check images and focus in a test window
@@ -20,7 +21,8 @@ From the dali-ui repository root, after building the DALi 3 libraries
   Press any key to take control. The tour uses a test clip for synthetic titles.
   Add --sample-video before --build to use the test clip on missing titles.
   NETFLIX_TV_MEDIA points to a local titles.tsv directory.
-  --astc selects pre-encoded textures on an ASTC-capable GPU. Omit for original images.
+  Full catalog defaults to 957x504 WebP wides. --high-res selects the original 1279x585 wides.
+  --astc selects compressed textures on an ASTC-capable GPU (8x8 wides or 6x6 with --high-res).
   <ID>.mp4 is a silent preview. <ID>-trailer.mp4 plays with audio when available.
   NETFLIX_TV_AUDIO=0 starts muted. Trailer audio uses libswresample and PulseAudio.
   NETFLIX_TV_AUTOPLAY=0 disables both card and detail previews.
@@ -37,10 +39,11 @@ fi
 source "$here/../run-common.sh"
 prepare=0
 textures=()
-while [[ ${1:-} == --prepare || ${1:-} == --astc || ${1:-} == --image-log ]]; do
+while [[ ${1:-} == --prepare || ${1:-} == --astc || ${1:-} == --image-log || ${1:-} == --high-res ]]; do
   if [[ $1 == --astc ]]; then
     export NETFLIX_TV_ASTC=1
-    textures=(--astc)
+  elif [[ $1 == --high-res ]]; then
+    export NETFLIX_TV_HIGH_RES=1
   elif [[ $1 == --image-log ]]; then
     export NETFLIX_TV_IMAGE_LOG=1
   else
@@ -48,14 +51,27 @@ while [[ ${1:-} == --prepare || ${1:-} == --astc || ${1:-} == --image-log ]]; do
   fi
   shift
 done
-if (( prepare || ${#textures[@]} )); then
+if [[ ${NETFLIX_TV_ASTC:-0} == 1 ]]; then
+  textures=(--astc)
+  if [[ ${NETFLIX_TV_HIGH_RES:-0} == 1 ]]; then textures+=(--high-res); fi
+fi
+if (( prepare || ${#textures[@]} )) || [[ ${NETFLIX_TV_HIGH_RES:-0} == 1 ]]; then
   NETFLIX_TV_MEDIA=$("$here/download-media.py" --print-dir)
   export NETFLIX_TV_MEDIA
-  if (( prepare )); then
-    "$here/download-media.py" "${textures[@]}" >&2
-  elif [[ ! -f "$NETFLIX_TV_MEDIA/.astc.sha256" ]]; then
-    "$here/download-media.py" --offline --astc >&2
+fi
+if (( prepare )); then
+  "$here/download-media.py" "${textures[@]}" >&2
+elif (( ${#textures[@]} )); then
+  # Do not read the entire media cache before a launch-time measurement.
+  # A pre-upgrade manifest only contains the original 6x6 wides.
+  wide_pattern='"astc/tv-wide/'
+  if [[ ${NETFLIX_TV_HIGH_RES:-0} == 1 ]]; then wide_pattern='"astc/samples/[0-9]+-wide\.astc"'; fi
+  if ! grep -qE "$wide_pattern" "$NETFLIX_TV_MEDIA/.astc.sha256" 2>/dev/null; then
+    "$here/download-media.py" --offline "${textures[@]}" >&2
   fi
+elif [[ -n ${NETFLIX_TV_MEDIA:-} && -z ${NETFLIX_TV_ART:-} && ${NETFLIX_TV_HIGH_RES:-0} != 1 &&
+        -f "$NETFLIX_TV_MEDIA/.sample-art.sha256" && ! -f "$NETFLIX_TV_MEDIA/.tv-wide.sha256" ]]; then
+  "$here/download-media.py" --offline >&2
 fi
 if [[ ${1:-} == --sample-video ]]; then export NETFLIX_TV_SAMPLE_VIDEO=1; shift; fi
 rebuild=0

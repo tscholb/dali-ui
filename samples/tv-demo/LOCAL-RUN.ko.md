@@ -4,7 +4,7 @@
 
 | 실행할 앱 | 경로를 지정하는 변수 | 지정한 폴더를 열었을 때 보이는 파일 |
 | --- | --- | --- |
-| Netflix TV | `NETFLIX_TV_MEDIA` | `titles.tsv`, 작품별 WebP와 MP4, 전체 세트라면 `samples/art.tsv` |
+| Netflix TV | `NETFLIX_TV_MEDIA` | `titles.tsv`, 작품별 WebP와 MP4, 전체 세트라면 `samples/art.tsv`와 `tv-wide/` |
 | TV Home | `TV_HOME_RES` | `catalog.tsv`, `ui/`, 목록에서 참조하는 이미지 폴더 |
 
 예를 들어 `/data/netflix/titles.tsv`가 있다면 `NETFLIX_TV_MEDIA=/data/netflix`입니다. 압축을 풀었다면 목록 파일이 바로 들어 있는 폴더를 찾으세요. 하위 폴더와 파일명은 그대로 유지합니다.
@@ -22,6 +22,8 @@ echo "$NETFLIX_TV_MEDIA"
 "$app/run.sh" --build
 ```
 
+이전 638개 세트는 `"$app/download-media.py" --offline`으로 957×504 와이드 204장을 추가합니다. `"$app/run.sh" --high-res`를 사용하면 기존 크기로 실행합니다. [WebP와 ASTC 비교](netflix-tv/IMAGE-PROFILE.ko.md)에서 규격별 명령을 확인할 수 있습니다.
+
 **다른 PC로 옮겼거나 전체 파일을 검증할 때** 아래 첫 줄을 실제 경로로 바꾸세요. 예를 들어 `dali-ui` 옆에 `tv-home-local`이 있다면 `"$PWD/../tv-home-local/netflix"`를 쓰면 됩니다.
 
 ```bash
@@ -38,7 +40,7 @@ app=./samples/tv-demo/netflix-tv
 
 | 출력 일부 | 확인한 내용 |
 | --- | --- |
-| `Verified 638 files` | 전체 리소스 세트 검증 성공 |
+| `Verified 842 files` | 전체 리소스 세트 검증 성공 |
 | `Catalog: local, 204 titles` | 앱이 지정한 폴더의 작품 목록을 읽음 |
 | `576 unique paths, per-title WebP` | 가상 작품 192편에 각각 세 종류의 WebP 적용 |
 | `12 previews, 12 trailers` | 영상 지원 빌드에서 미리보기와 예고편 확인 |
@@ -78,7 +80,7 @@ RPM=/path/to/com.samsung.dali.netflix-tv.rpm
 rpm -qpl "$RPM" | grep -Ec '/res/netflix/.*\.(webp|mp4|tsv)$'
 ```
 
-파일 수가 638 또는 61인지 확인한 다음 같은 터미널에서 설치하고 실행하세요.
+ASTC를 제외한 파일 수가 842 또는 61인지 확인한 다음 같은 터미널에서 설치하고 실행하세요.
 
 ```bash
 sdb root on

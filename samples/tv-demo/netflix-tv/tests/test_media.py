@@ -45,6 +45,14 @@ class MediaTest(unittest.TestCase):
         self.media["preview"] = lambda src, dest: dest.write_bytes(src.read_bytes() + b"clip")
         self.generated = 0
         self.media["generate_art"] = self.generate_art
+        self.wides = []
+
+        def wide(src, dest):
+            self.wides.append(src.name)
+            dest.write_bytes(src.read_bytes() + b"-tv")
+
+        self.encode_tv_wide = self.media["encode_tv_wide"]
+        self.media["encode_tv_wide"] = wide
 
     def generate_art(self, root, art):
         self.generated += 1
@@ -99,9 +107,45 @@ class MediaTest(unittest.TestCase):
         self.invoke()
         self.assertEqual(logo.read_bytes(), good)
         self.invoke("--check", "--stage", self.stage)
-        self.assertEqual(len((self.stage / "SHA256SUMS").read_text().splitlines()), 638)
+        self.assertEqual(len((self.stage / "SHA256SUMS").read_text().splitlines()), 842)
         self.assertEqual(len(list((self.stage / "samples").glob("*.webp"))), 576)
+        self.assertEqual(len(list((self.stage / "tv-wide").rglob("*-wide.webp"))), 204)
         self.assertFalse((self.stage / "samples/home.har").exists())
+
+    def test_wide_upgrade_repair_and_source_preservation(self):
+        self.invoke()
+        self.assertEqual(len(self.wides), 204)
+        self.wides.clear()
+        self.hits.clear()
+        original = self.cache / "samples/12-wide.webp"
+        source = original.read_bytes()
+        path = self.cache / "tv-wide/samples/12-wide.webp"
+        path.write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "12-wide.webp"):
+            self.invoke("--check")
+        self.invoke("--offline")
+        self.assertEqual(self.wides, [original.name])
+        self.assertEqual(original.read_bytes(), source)
+        self.assertEqual(path.read_bytes(), source + b"-tv")
+        shutil.rmtree(self.cache / "tv-wide")
+        (self.cache / ".tv-wide.sha256").unlink()
+        self.wides.clear()
+        self.invoke("--offline")
+        self.assertEqual(len(self.wides), 204)
+        self.assertFalse(self.hits)
+
+    def test_wide_encoder(self):
+        from PIL import Image
+        source, target = self.root / "original.webp", self.root / "tv.webp"
+        image = Image.new("RGB", (1279, 585), "green")
+        image.paste("red", (0, 0, 75, 585))
+        image.paste("red", (1204, 0, 1279, 585))
+        image.save(source, lossless=True)
+        self.encode_tv_wide(source, target)
+        with Image.open(target) as output:
+            self.assertEqual(output.size, (957, 504))
+            self.assertEqual(output.format, "WEBP")
+            self.assertLess(output.getextrema()[0][1], 15)  # Red edges were cropped.
 
     def test_astc_offline_cache_and_package(self):
         self.invoke()
@@ -116,7 +160,7 @@ class MediaTest(unittest.TestCase):
             self.invoke("--offline", "--astc")
             self.assertEqual(len(conversions), 614)
             for name, block in conversions:
-                self.assertEqual(block, 4 if name.endswith(("-logo.webp", ".png")) else 6)
+                self.assertEqual(block, 8 if name.endswith("-wide.webp") else 6 if name.endswith("-poster.webp") else 4)
             conversions.clear()
             self.invoke("--check", "--astc")
             self.assertFalse(conversions)
@@ -131,21 +175,37 @@ class MediaTest(unittest.TestCase):
             self.assertFalse(self.hits)
             self.assertTrue((self.stage / "samples/12-poster.webp").exists())
             self.assertEqual(len(list(self.stage.rglob("*.astc"))), 614)
-            self.assertEqual(len((self.stage / "SHA256SUMS").read_text().splitlines()), 1252)
+            self.assertEqual(len((self.stage / "SHA256SUMS").read_text().splitlines()), 1456)
             self.assertFalse((self.stage / "astc/unrelated.astc").exists())
             self.assertFalse((self.stage / ".astc.sha256").exists())
+            tv = Path("astc/tv-wide/samples/12-wide.astc")
+            high = Path("astc/samples/12-wide.astc")
+            self.assertTrue((self.stage / tv).read_bytes().endswith(b"-tv\x08"))
+            self.assertFalse((self.stage / high).exists())
+            conversions.clear()
+            both = self.root / "both"
+            self.invoke("--offline", "--astc", "--high-res", "--stage", both)
+            self.assertEqual(len(conversions), 204)
+            self.assertTrue(all(block == 6 and name.endswith("-wide.webp") for name, block in conversions))
+            self.assertEqual(len((both / "SHA256SUMS").read_text().splitlines()), 1660)
+            self.assertTrue((both / high).read_bytes().endswith(b"\x06"))
+            self.assertEqual((both / tv).read_bytes(), (self.stage / tv).read_bytes())
+            conversions.clear()
+            self.invoke("--offline", "--astc")
+            self.invoke("--check", "--astc", "--high-res")
+            self.assertFalse(conversions)
             self.invoke("--check")
 
     @unittest.skipUnless(shutil.which(os.getenv("ASTCENC", "astcenc")), "requires astcenc")
     def test_astc_encoder(self):
         from PIL import Image
-        for block in (4, 6):
+        for block in (4, 6, 8):
             source = self.root / "logo.webp"
             target = self.root / "logo.astc"
             Image.new("RGBA", (31, 17), (255, 128, 0, 120)).save(source)
             self.media["encode_astc"](source, target, block)
             self.assertEqual(target.read_bytes()[:7], b"\x13\xab\xa1\x5c" + bytes([block, block, 1]))
-            self.assertEqual(target.stat().st_size, 16 + 16 * (8 * 5 if block == 4 else 6 * 3))
+            self.assertEqual(target.stat().st_size, 16 + 16 * {4: 8 * 5, 6: 6 * 3, 8: 4 * 3}[block])
 
     def test_temporary_failure_retries(self):
         asset = self.media["SOURCES"][0]["poster"]

@@ -79,7 +79,7 @@ def compatible_role(sample):
         return "logo"
     if not alpha and 160 <= w <= 900 and abs(ratio - 5 / 7) < .02:
         return "poster"
-    if not alpha and 800 <= w <= 2560 and abs(ratio - 1279 / 585) < .06:
+    if not alpha and 800 <= w <= 2560 and any(abs(ratio - r) < .06 for r in (957 / 504, 1279 / 585)):
         return "wide"
     return None
 

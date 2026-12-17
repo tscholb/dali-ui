@@ -15,10 +15,10 @@ export NETFLIX_TV_MEDIA="$HOME/.cache/dali/netflix-tv"
 ./run.sh
 ```
 
-- 생성에는 TV Home의 16가지 가상 장면과 샘플의 제목을 사용한다. 첫 12편과 영상은 바뀌지 않는다. 실제 웹에서 받은 이미지 본문을 복사하지 않는다.
+- 생성에는 TV Home의 16가지 가상 장면과 샘플의 제목을 사용한다. 기존 12편의 원본 파일과 영상은 보존한다. 실제 웹에서 받은 이미지 본문을 복사하지 않는다.
 - 생성 결과는 192편 × 3종과 `art.tsv`다. 표본의 해상도를 그대로 쓰고 WebP 인코더에 목표 파일 크기를 전달한다. 글꼴, 이미지 내용과 압축기에 따라 파일 용량은 달라진다. 모든 파일의 디코딩과 크기, 투명 채널, 중복 여부를 검사한 뒤 새 폴더에 설치한다.
 - 앱은 시작 시 목록만 읽고 이미지 로드는 기존 뷰 수명에 따른다. `samples/art.tsv`가 없는 로컬 설치와 기본 데모는 공유 JPEG를 그대로 사용한다. 직접 분석한 HAR로 만든 세트는 별도 폴더에 두고 `NETFLIX_TV_ART`로 지정한다. 기본 생성 폴더는 다운로드 스크립트가 누락과 손상을 검사하고 복구한다.
-- [GBS 빌드](GBS.ko.md)는 기본 미디어 폴더 아래의 `samples`만 함께 묶는다. 별도 생성 폴더와 HAR는 들어가지 않는다.
+- [GBS 빌드](GBS.ko.md)는 전체 세트에 `samples/`와 `tv-wide/`를 포함한다. 별도 생성 폴더와 HAR는 들어가지 않는다.
 
 ## 요청과 현재 텍스처 수 확인
 
@@ -41,15 +41,36 @@ grep -F '[NetflixImage] event=settled' /tmp/tv.log
 
 실행 중에는 전환을 시작하면 100ms 간격으로 안정될 때까지 표본을 수집한다. 모의 창은 전환과 로드가 끝난 뒤 직접 표본을 수집한다. 씬에서 분리된 캐시, 드라이버 내부 할당, 물리 GPU 메모리 상주량은 이 로그로 알 수 없다.
 
-## 선택 사항인 ASTC 변환
+## 와이드 이미지 규격과 ASTC 비교
+
+전체 세트에서는 포스터와 로고를 그대로 두고 와이드 204장만 두 가지 크기로 준비한다. 기본 규격은 TV 부하를 재현하기 위한 실험 조건이다. 기존 1279×585 WebP를 가운데 기준으로 자르고 종횡비를 유지해 957×504로 축소한다. Pillow의 Lanczos 필터와 WebP 품질 90을 사용한다. 좌우 가장자리의 일부가 잘리며, 화면에서 카드의 크기와 위치는 유지한다.
+
+| 실행 옵션 | 와이드 | ASTC 블록 | 한 장의 ASTC 데이터 |
+| --- | --- | --- | --- |
+| 없음 | 957×504 WebP | 해당 없음 | 해당 없음 |
+| `--astc` | 957×504 ASTC | 8×8 | 120,960 B |
+| `--high-res` | 1279×585 WebP 원본 | 해당 없음 | 해당 없음 |
+| `--high-res --astc` | 1279×585 ASTC | 6×6 | 335,552 B |
+
+각 ASTC는 같은 규격의 WebP에서 인코딩한다. 포스터는 6×6, 로고와 UI 아이콘은 4×4를 두 모드에서 공유한다. ASTC 데이터 크기는 가로와 세로를 블록 크기로 각각 나눠 올림한 뒤 곱하고 16바이트를 곱한 값이다. 파일 헤더 16바이트와 드라이버의 추가 할당은 제외한다.
+
+기존 638개 파일이 있으면 다운로드 없이 아래 명령으로 준비할 수 있다. 새 WebP만 필요할 때는 첫 줄만 실행한다. ASTC 변환에는 Arm `astcenc`가 필요하다. PATH에 없다면 `ASTCENC`에 실행 파일의 절대 경로를 지정한다.
 
 ```sh
-./download-media.py --offline --astc
-./download-media.py --check --astc
-./run.sh --astc --image-log --build
+./download-media.py --offline
+./download-media.py --offline --astc --high-res
+./download-media.py --check --astc --high-res
+export NETFLIX_TV_MEDIA="$(./download-media.py --print-dir)"
+./run.sh --build --test
+./run.sh --astc --test
+./run.sh --high-res --test
+./run.sh --high-res --astc --test
 ```
 
-변환 시 Python Pillow와 Arm `astcenc`가 필요하다. PATH에 없다면 `ASTCENC`에 실행 파일의 절대 경로를 지정한다. 기존 원본은 그대로 두고 미디어 폴더 아래 `astc/`에 가로 스틸과 포스터 408개는 6×6, 로고와 UI 아이콘 206개는 4×4로 저장한다. 영상은 변환하지 않는다. 변환 결과가 있어도 기본 형식은 바뀌지 않는다. ASTC 지원 기기에서만 `--astc` 또는 `NETFLIX_TV_ASTC=1`로 선택하고 `NETFLIX_TV_ART`는 해제한다.
+- 기본 와이드 WebP는 `tv-wide/`, 8×8 ASTC는 `astc/tv-wide/`에 저장한다. 각 폴더에서 가상 작품은 `samples/` 아래에 있다. 원본 크기 WebP와 6×6 ASTC는 기존 경로를 유지한다.
+- 변환 명령에서 `--high-res`를 생략하면 원본 크기 ASTC 204장을 추가로 만들지 않는다. 원본 크기 WebP는 항상 보존한다. 12편 전용 세트, 공유 JPEG 비교와 별도 `NETFLIX_TV_ART` 세트는 기존 해상도를 쓴다.
+- 앱에서 `--high-res`와 `--astc`는 독립적으로 선택한다. 각각 `NETFLIX_TV_HIGH_RES=1`, `NETFLIX_TV_ASTC=1`로도 지정할 수 있다. ASTC를 실행할 때는 `NETFLIX_TV_ART`를 해제하고 ASTC 지원 GPU를 사용한다.
+- 압축 형식의 영향만 비교할 때는 같은 해상도로 맞춘다. 두 ASTC 모드 사이에서는 해상도와 블록 크기가 함께 바뀐다. `--test`는 모든 와이드 이미지의 크기를 확인하고 ASTC 모드에서 614장의 형식과 데이터 크기를 검증한다.
 
 ## 화면별 파일 비교
 

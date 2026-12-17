@@ -15,7 +15,7 @@
 |무음 미리보기|12|같은 작품 예고편의 영상 트랙에서 약 7.5초 추출|
 |작품 목록|1|작품 순서, 설명, 로고 크기를 담은 `titles.tsv` 생성|
 
-기본 설정에서는 [가상 작품용 WebP](IMAGE-PROFILE.ko.md) 576개와 `art.tsv`까지 자동으로 생성해 총 638개를 패키지에 넣습니다. 61개만 준비하려면 다운로드, 검증, GBS 빌드에 각각 `--base-only`를 지정합니다. HAR, 해시 캐시와 분석 보고서는 패키지에 복사하지 않습니다.
+기본 설정에서는 [가상 작품용 WebP](IMAGE-PROFILE.ko.md) 576개와 `art.tsv`, TV용 957×504 와이드 WebP 204장을 생성해 총 842개를 패키지에 넣습니다. 이전 638개 세트가 있으면 `download-media.py --offline`으로 변환본을 추가할 수 있습니다. 61개만 준비하려면 다운로드, 검증, GBS 빌드에 각각 `--base-only`를 지정합니다. HAR, 해시 캐시와 분석 보고서는 패키지에 복사하지 않습니다.
 
 [원본 목록](tools/sources.json)에 이미지 주소, 영상 출처, 파일 해시와 작품 정보를 기록합니다. IMDb는 매번 공개 페이지에서 지정된 영상 ID와 파일명이 일치하는 MP4 주소를 찾습니다. 임시 서명 URL이나 로그인 정보는 저장하지 않습니다. 원본이 변경되거나 접근이 제한되면 작품명과 파일명을 출력하고 빌드를 중단합니다. 출처와 사용 권한을 확인한 뒤 해당 항목을 갱신하세요.
 
@@ -46,7 +46,16 @@ export NETFLIX_TV_MEDIA="$HOME/.cache/dali/netflix-tv"
 
 ## 이미지 계측과 ASTC 선택 실행
 
-기본 빌드와 실행은 기존 이미지를 사용합니다. [ASTC 변환 방법](IMAGE-PROFILE.ko.md)에 따라 별도 변환본까지 포함하려면 `"$app/gbs-build.sh" --offline --astc -A armv7l`로 빌드합니다. 전체 638개에 압축 텍스처 614개를 추가하며 `--base-only`와 함께 쓸 수 없습니다.
+기본 실행은 957×504 WebP를 사용합니다. [ASTC 변환 방법](IMAGE-PROFILE.ko.md)에 따라 빌드 PC에서 인코더를 준비하세요. ASTC를 추가할 때는 `--base-only`를 함께 쓸 수 없습니다.
+
+| 빌드 옵션 | 미디어 파일 수 | 설치 후 선택 가능한 와이드 |
+| --- | ---: | --- |
+| `--base-only` | 61 | 기존 12편의 원본 WebP와 공용 JPEG |
+| 기본 | 842 | 957×504 WebP와 기존 1279×585 WebP |
+| `--astc` | 1,456 | 기본 구성과 957×504 ASTC 8×8 |
+| `--astc --high-res` | 1,660 | 위 구성과 1279×585 ASTC 6×6 |
+
+두 해상도를 한 패키지에서 비교하려면 `"$app/gbs-build.sh" --offline --astc --high-res -A armv7l`로 빌드합니다. 설치된 리소스 중 앱은 선택한 규격만 로드합니다.
 
 설치 후 TV에서 아래 명령 중 하나로 실행합니다. 이미지 로그는 `dlogutil`에서 `[NetflixImage]`로 필터링합니다. ASTC는 지원하는 GPU에서만 선택하세요.
 
@@ -54,12 +63,14 @@ export NETFLIX_TV_MEDIA="$HOME/.cache/dali/netflix-tv"
 exe=/usr/apps/com.samsung.dali.netflix-tv/bin/netflix-tv.example
 "$exe" --image-log
 "$exe" --astc --image-log
+"$exe" --high-res --image-log
+"$exe" --high-res --astc --image-log
 ```
 
 ## 패키지 확인
 
 ```sh
-rpm -qpl "$RPM" | grep -Ec '/res/netflix/.*\.(webp|mp4|tsv)$'  # 61 또는 638
+rpm -qpl "$RPM" | grep -Ec '/res/netflix/.*\.(webp|mp4|tsv|astc)$'  # 위 표의 파일 수와 비교
 /usr/apps/com.samsung.dali.netflix-tv/bin/netflix-tv.example --test  # 설치한 TV에서 경로와 탐색 검사
 ```
 

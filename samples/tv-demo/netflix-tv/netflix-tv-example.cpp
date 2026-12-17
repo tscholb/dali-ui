@@ -400,7 +400,9 @@ void CheckAstc(const Catalog& catalog)
   {
     Check(paths.insert(path).second, "duplicate ASTC texture " + path);
     const auto buffer = Dali::LoadImageFromFile(path.c_str());
-    const auto format = block == 4 ? Dali::Pixel::COMPRESSED_RGBA_ASTC_4x4_KHR : Dali::Pixel::COMPRESSED_RGBA_ASTC_6x6_KHR;
+    const auto format = block == 8 ? Dali::Pixel::COMPRESSED_RGBA_ASTC_8x8_KHR :
+                        block == 6 ? Dali::Pixel::COMPRESSED_RGBA_ASTC_6x6_KHR :
+                                     Dali::Pixel::COMPRESSED_RGBA_ASTC_4x4_KHR;
     Check(buffer && buffer.GetPixelFormat() == format, "wrong ASTC format " + path);
     const auto payload = 16u * ((buffer.GetWidth() + block - 1) / block) * ((buffer.GetHeight() + block - 1) / block);
     Check(buffer.GetBufferSize() == payload, "wrong ASTC payload size " + path);
@@ -408,7 +410,7 @@ void CheckAstc(const Catalog& catalog)
   };
   for(const auto& item : catalog.items)
   {
-    verify(item.wide, 6);
+    verify(item.wide, catalog.tvWide ? 8 : 6);
     verify(item.poster, 6);
     verify(item.logo, 4);
   }
@@ -430,6 +432,14 @@ void Exercise()
     Check(std::ifstream(catalog.Icon("nav-smile")).good(), "profile");
   }
   std::cout << "Catalog: " << (catalog.local ? "local" : "synthetic") << ", " << catalog.items.size() << " titles\n";
+  if(catalog.scaledSamples && Setting("NETFLIX_TV_ART").empty())
+  {
+    const Dali::ImageDimensions expected = catalog.tvWide ? Dali::ImageDimensions(957, 504) : Dali::ImageDimensions(1279, 585);
+    for(const auto& item : catalog.items)
+      Check(Dali::GetOriginalImageSize(item.wide.c_str()) == expected, "wrong wide image dimensions " + item.wide);
+    std::cout << "PASS: " << catalog.items.size() << " wide stills, " << (catalog.tvWide ? "957x504" : "1279x585")
+              << (catalog.astc ? (catalog.tvWide ? " ASTC 8x8" : " ASTC 6x6") : " WebP") << '\n';
+  }
   CheckSearch(catalog);
   CheckProfiles(catalog);
   CheckRatings(catalog);
@@ -520,12 +530,12 @@ int DALI_EXPORT_API main(int argc, char** argv)
 {
   try
   {
-    // The optional TV package carries both formats. Keep original images
-    // as the default even when ASTC files have been installed.
+    // Encoding and wide image size can be selected independently.
     while(argc > 1)
     {
       const std::string_view option(argv[1]);
       if(option == "--astc") setenv("NETFLIX_TV_ASTC", "1", 1);
+      else if(option == "--high-res") setenv("NETFLIX_TV_HIGH_RES", "1", 1);
       else if(option == "--image-log") setenv("NETFLIX_TV_IMAGE_LOG", "1", 1);
       else break;
       std::move(argv + 2, argv + argc + 1, argv + 1);

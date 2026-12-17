@@ -47,6 +47,7 @@ class ImageProfileTest(unittest.TestCase):
         role = tool["compatible_role"]
         self.assertEqual(role((300, 420, 30000, "WEBP", False)), "poster")
         self.assertEqual(role((1279, 585, 132000, "WEBP", False)), "wide")
+        self.assertEqual(role((957, 504, 70000, "WEBP", False)), "wide")
         self.assertEqual(role((344, 75, 7000, "WEBP", True)), "logo")
         self.assertIsNone(role((384, 216, 40000, "WEBP", False)))
         self.assertIsNone(role((1279, 585, 130000, "AVIF", False)))

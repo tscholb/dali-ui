@@ -30,10 +30,17 @@ Media retains its original rights. Do not publish this package or source archive
 %setup -q
 test -f private-media/SHA256SUMS || { echo "Use netflix-tv/gbs-build.sh to stage the media first"; exit 1; }
 expected=61
-if test -f private-media/samples/art.tsv; then expected=638; fi
+if test -f private-media/samples/art.tsv; then
+  expected=842
+  test "$(grep -c '  tv-wide/.*-wide\.webp$' private-media/SHA256SUMS)" = 204
+fi
 if test -d private-media/astc; then
-  expected=1252
-  test "$(grep -c '  astc/.*\.astc$' private-media/SHA256SUMS)" = 614
+  test "$expected" = 842
+  test "$(grep -c '  astc/tv-wide/.*-wide\.astc$' private-media/SHA256SUMS)" = 204
+  textures=614
+  if grep -q '  astc/[0-9].*-wide\.astc$' private-media/SHA256SUMS; then textures=818; fi
+  test "$(grep -c '  astc/.*\.astc$' private-media/SHA256SUMS)" = "$textures"
+  expected=$((expected + textures))
 fi
 test "$(wc -l < private-media/SHA256SUMS)" = "$expected"
 (cd private-media && sha256sum -c SHA256SUMS)
