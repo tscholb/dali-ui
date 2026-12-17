@@ -44,6 +44,18 @@ export NETFLIX_TV_MEDIA="$HOME/.cache/dali/netflix-tv"
 - `--offline`은 미디어를 다시 받지 않고 검증합니다. GBS의 패키지 저장소 설정은 별도입니다. 사내 GBS 설정 파일은 `GBS_CONF=/절대경로/gbs.conf`로 지정할 수 있습니다. 상대 경로 옵션은 임시 폴더 기준이므로 `-B`, `-D` 등에는 절대 경로를 사용하세요.
 - Tizen에서는 DALi 3의 `VideoView`, `dali3-extension-video-player-plugin`과 `capi-media-player`를 사용합니다. 실행 후 리모컨으로 미리보기와 전체 화면 재생, 일시 정지, 이어보기를 확인하세요. 음소거 키는 `M`입니다.
 
+## 이미지 계측과 ASTC 선택 실행
+
+기본 빌드와 실행은 기존 이미지를 사용합니다. [ASTC 변환 방법](IMAGE-PROFILE.ko.md)에 따라 별도 변환본까지 포함하려면 `"$app/gbs-build.sh" --offline --astc -A armv7l`로 빌드합니다. 전체 638개에 압축 텍스처 614개를 추가하며 `--base-only`와 함께 쓸 수 없습니다.
+
+설치 후 TV에서 아래 명령 중 하나로 실행합니다. 이미지 로그는 `dlogutil`에서 `[NetflixImage]`로 필터링합니다. ASTC는 지원하는 GPU에서만 선택하세요.
+
+```sh
+exe=/usr/apps/com.samsung.dali.netflix-tv/bin/netflix-tv.example
+"$exe" --image-log
+"$exe" --astc --image-log
+```
+
 ## 패키지 확인
 
 ```sh

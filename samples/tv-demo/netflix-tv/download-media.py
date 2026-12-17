@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prepare the 12-title media cache and 192 sets of generated artwork outside Git."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import html
 import json
@@ -241,14 +242,89 @@ def prepare_art(root, work, check):
     return files
 
 
+def encode_astc(source, target, block):
+    # Use a lossless intermediate. astcenc does not read WebP directly.
+    encoder = os.getenv("ASTCENC", "astcenc")
+    if not shutil.which(encoder):
+        raise ValueError("Install astcenc or set ASTCENC to the Arm encoder executable")
+    try:
+        from PIL import Image
+    except ImportError as error:
+        raise ValueError("ASTC preparation requires python3-pil") from error
+    png = target.with_suffix(".png")
+    with Image.open(source) as image:
+        width, height = image.size
+        image.convert("RGBA").save(png, compress_level=1)
+    subprocess.run([encoder, "-cl", str(png), str(target), f"{block}x{block}", "-medium",
+                    "-j", "1", "-silent"], check=True)
+    png.unlink()
+    # Raw ASTC, a single 2D slice with no mipmaps.
+    header = (b"\x13\xab\xa1\x5c" + bytes((block, block, 1)) +
+              width.to_bytes(3, "little") + height.to_bytes(3, "little") + b"\x01\x00\x00")
+    size = 16 + 16 * ((width + block - 1) // block) * ((height + block - 1) // block)
+    with target.open("rb") as stream:
+        if stream.read(16) != header or target.stat().st_size != size:
+            raise ValueError(f"Invalid ASTC output for {source}")
+
+
+def prepare_astc(root, work, originals, check):
+    # Only convert the full, verified local catalog and the two UI images.
+    # Keep the cache manifest on the host, never in the TV package.
+    dest = root / "astc"
+    stamp = root / ".astc.sha256"
+    for path in (dest, dest / "samples", dest / "ui", stamp):
+        if path.is_symlink():
+            raise ValueError(f"Refusing an ASTC cache symlink: {path}")
+    previous = json.loads(stamp.read_text()) if stamp.is_file() else {}
+    images = {name: (root / name, sha) for name, sha in originals.items() if name.endswith(".webp")}
+    for icon in ("ui/nav-search.png", "ui/nav-smile.png"):
+        source = HERE.parent / "tv-home/res" / icon
+        images[icon] = (source, digest(source))
+    if len(images) != 614:
+        raise ValueError("ASTC needs 612 local artworks and 2 UI icons")
+
+    def convert(name):
+        source, sha = images[name]
+        block = 4 if name.endswith(("-logo.webp", ".png")) else 6
+        relative = "astc/" + str(Path(name).with_suffix(".astc"))
+        output = root / relative
+        if not sha or output.is_symlink():
+            raise ValueError(f"Missing input or invalid ASTC path for {name}")
+        cached = digest(output)
+        if cached and previous.get(relative) == [sha, block, cached]:
+            return relative, [sha, block, cached]
+        if check:
+            raise ValueError(f"Missing, stale or damaged {relative}. Run --offline --astc to rebuild")
+        temp = work / relative
+        temp.parent.mkdir(parents=True, exist_ok=True)
+        encode_astc(source, temp, block)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        temp.replace(output)
+        return relative, [sha, block, digest(output)]
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
+        records = dict(pool.map(convert, sorted(images)))
+    if not check and records != previous:
+        temp = work / stamp.name
+        temp.write_text(json.dumps(records, sort_keys=True))
+        temp.replace(stamp)
+    total = sum((root / name).stat().st_size - 16 for name in records)
+    print(f"ASTC: {len(records)} textures, {total / 1048576:.2f} MiB payload (sum across catalog)")
+    return {name: entry[2] for name, entry in records.items()}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=default_dir(), help="private media directory outside Git")
     parser.add_argument("--check", action="store_true", help="verify offline without changing the cache")
+    parser.add_argument("--offline", action="store_true", help="verify existing originals without downloading")
+    parser.add_argument("--astc", action="store_true", help="include pre-encoded ASTC textures alongside originals")
     parser.add_argument("--base-only", action="store_true", help="prepare or check just the 61 base files")
     parser.add_argument("--print-dir", action="store_true", help="print the selected cache directory and exit")
     parser.add_argument("--stage", type=Path, help="copy only verified files into a new private GBS input directory")
     args = parser.parse_args()
+    if args.astc and args.base_only:
+        parser.error("--astc requires the full catalog, omit --base-only")
     root = args.output.expanduser().resolve()
     if args.print_dir:
         print(root)
@@ -260,15 +336,17 @@ def main():
             raise ValueError(f"preserving custom {existing}. Use a fresh --output directory.")
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=None if args.check else root) as tmp:
-        files = prepare(root, Path(tmp), args.check)
+        files = prepare(root, Path(tmp), args.check or args.offline)
         if not args.base_only:
-            files.update(prepare_art(root, Path(tmp), args.check))
+            files.update(prepare_art(root, Path(tmp), args.check or args.offline))
+        if args.astc:
+            files.update(prepare_astc(root, Path(tmp), files, args.check))
     if args.stage:
         outside_git(args.stage.resolve())
         args.stage.mkdir(mode=0o700)
         with (args.stage / "SHA256SUMS").open("w") as sums:
             for name, checksum in files.items():
-                (args.stage / name).parent.mkdir(exist_ok=True)
+                (args.stage / name).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(root / name, args.stage / name)
                 if digest(args.stage / name) != checksum:
                     raise ValueError(f"file changed during staging: {name}")

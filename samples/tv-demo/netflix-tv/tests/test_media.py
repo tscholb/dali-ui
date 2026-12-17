@@ -2,8 +2,10 @@
 """Offline checks for the host downloader. No site access or real media required."""
 import hashlib
 import io
+import os
 from pathlib import Path
 import runpy
+import shutil
 import sys
 import tempfile
 import unittest
@@ -100,6 +102,50 @@ class MediaTest(unittest.TestCase):
         self.assertEqual(len((self.stage / "SHA256SUMS").read_text().splitlines()), 638)
         self.assertEqual(len(list((self.stage / "samples").glob("*.webp"))), 576)
         self.assertFalse((self.stage / "samples/home.har").exists())
+
+    def test_astc_offline_cache_and_package(self):
+        self.invoke()
+        self.hits.clear()
+        conversions = []
+
+        def encode(source, target, block):
+            conversions.append((source.name, block))
+            target.write_bytes(source.read_bytes() + bytes([block]))
+
+        with patch.dict(self.media, encode_astc=encode):
+            self.invoke("--offline", "--astc")
+            self.assertEqual(len(conversions), 614)
+            for name, block in conversions:
+                self.assertEqual(block, 4 if name.endswith(("-logo.webp", ".png")) else 6)
+            conversions.clear()
+            self.invoke("--check", "--astc")
+            self.assertFalse(conversions)
+            other = self.cache / "astc" / "unrelated.astc"
+            other.write_bytes(b"not part of this package")
+            path = self.cache / "astc/samples/12-poster.astc"
+            path.write_bytes(b"damaged")
+            with self.assertRaisesRegex(ValueError, "12-poster.astc"):
+                self.invoke("--check", "--astc")
+            self.invoke("--offline", "--astc", "--stage", self.stage)
+            self.assertEqual(conversions, [("12-poster.webp", 6)])
+            self.assertFalse(self.hits)
+            self.assertTrue((self.stage / "samples/12-poster.webp").exists())
+            self.assertEqual(len(list(self.stage.rglob("*.astc"))), 614)
+            self.assertEqual(len((self.stage / "SHA256SUMS").read_text().splitlines()), 1252)
+            self.assertFalse((self.stage / "astc/unrelated.astc").exists())
+            self.assertFalse((self.stage / ".astc.sha256").exists())
+            self.invoke("--check")
+
+    @unittest.skipUnless(shutil.which(os.getenv("ASTCENC", "astcenc")), "requires astcenc")
+    def test_astc_encoder(self):
+        from PIL import Image
+        for block in (4, 6):
+            source = self.root / "logo.webp"
+            target = self.root / "logo.astc"
+            Image.new("RGBA", (31, 17), (255, 128, 0, 120)).save(source)
+            self.media["encode_astc"](source, target, block)
+            self.assertEqual(target.read_bytes()[:7], b"\x13\xab\xa1\x5c" + bytes([block, block, 1]))
+            self.assertEqual(target.stat().st_size, 16 + 16 * (8 * 5 if block == 4 else 6 * 3))
 
     def test_temporary_failure_retries(self):
         asset = self.media["SOURCES"][0]["poster"]

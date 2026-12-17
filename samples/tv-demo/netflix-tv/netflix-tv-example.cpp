@@ -7,6 +7,7 @@
 #include <set>
 #include <stdexcept>
 #include <thread>
+#include <dali/public-api/adaptor-framework/image-loading.h>
 #include "browse-view.h"
 
 namespace NetflixTv
@@ -241,9 +242,10 @@ void CheckWatching(const Catalog& catalog)
   Check(m.Selected() == 2 && m.column == 0, "focus after removal");
   m.OpenTab(MY_LIST);
   m.Key("Down");
-  Check(m.FromWatching() && m.shelves[m.row].items.size() == 4 && m.Selected() == 2, "removal missing from My Netflix");
+  const auto left = m.shelves[m.row].items.size();
+  Check(m.FromWatching() && left == 21 && m.Selected() == 2, "removal missing from My Netflix");
   Check(m.User().trailers.front() == 0 && !m.profiles[1].hiddenFromWatching[0], "history or another profile changed");
-  for(int remaining = 4; remaining > 0; --remaining)
+  for(int remaining = static_cast<int>(left); remaining > 0; --remaining)
   {
     Check(m.FromWatching() && static_cast<int>(m.shelves[m.row].items.size()) == remaining, "unexpected watching count");
     m.Key("Left");
@@ -278,9 +280,25 @@ void CheckLongShelves(const Catalog& catalog)
   }
   if(catalog.scaledSamples) Check(artwork.size() == 3 * names.size(), "shared sample artwork");
   std::cout << "Sample artwork: " << artwork.size() << " unique paths, "
-            << (catalog.scaledSamples ? "per-title WebP" : "shared JPEG") << '\n';
-  Check(names.size() == 192 && m.shelves.front().items.size() == 200, "long recommendation shelf");
-  Check(m.shelves.at(1).items.size() == 5 && m.shelves.at(2).items.size() == 10, "history and ranking size");
+            << (catalog.astc ? "per-title ASTC" : catalog.scaledSamples ? "per-title WebP" : "shared JPEG") << '\n';
+  Check(names.size() == 192, "sample catalog");
+  for(int profile = 0; profile < static_cast<int>(m.profiles.size()); ++profile)
+  {
+    m.profile = profile;
+    const auto home = m.ShelvesFor(HOME);
+    Check(home.size() >= 26, "too few Home shelves");
+    std::set<int> ids;
+    std::set<std::string> labels;
+    for(const auto& shelf : home)
+    {
+      Check(labels.insert(shelf.name).second, "duplicate Home heading");
+      Check(shelf.items.size() >= 20 && shelf.items.size() <= 30, "wrong Home shelf size");
+      ids.insert(shelf.items.begin(), shelf.items.end());
+    }
+    Check(ids.size() == catalog.items.size(), "incomplete Home catalog");
+  }
+  m.profile = 0;
+  Check(m.shelves.at(1).items.size() == 22 && m.shelves.at(2).items.size() == 20, "history and ranking size");
   for(auto section : {SERIES, MOVIES})
   {
     const auto page = m.ShelvesFor(section);
@@ -289,13 +307,16 @@ void CheckLongShelves(const Catalog& catalog)
     for(auto id : chart.items)
       Check(catalog.items.at(id).movie == (section == MOVIES), "mixed chart types");
     Check(std::count_if(m.shelves.begin(), m.shelves.end(), [&](const Shelf& shelf)
-    { return shelf.kind == ShelfKind::RANKING && shelf.items == chart.items; }) == 1, "home and category chart mismatch");
+    {
+      return shelf.kind == ShelfKind::RANKING && shelf.items.size() == 20 &&
+             std::equal(chart.items.begin(), chart.items.end(), shelf.items.begin());
+    }) == 1, "home and category chart mismatch");
   }
-  std::cout << "PASS: separate series and movie Top 10 on Home and category tabs\n";
+  std::cout << "PASS: Home Top 20 and category Top 10 charts\n";
   for(int section : {HOME, SERIES, MOVIES})
   {
     const auto page = m.ShelvesFor(section);
-    Check(page.back().items.size() == 16 && std::string_view(page.back().name) == "넷플릭스의 새로운 콘텐츠", "new releases missing");
+    Check(page.back().items.size() == (section == HOME ? 24u : 16u) && std::string_view(page.back().name) == "넷플릭스의 새로운 콘텐츠", "new releases missing");
     for(const auto& shelf : page)
     {
       std::set<int> unique;
@@ -307,7 +328,7 @@ void CheckLongShelves(const Catalog& catalog)
       }
     }
   }
-  // Both standard rows contain this title. A detail round trip must preserve
+  // Both recommendation rows contain this title. A detail round trip must preserve
   // the original row as well as the title, even after the history changes.
   for(int i = 0; i < 4; ++i) m.Key("Down");
   for(int i = 0; i < 8; ++i) m.Key("Right");
@@ -321,7 +342,7 @@ void CheckLongShelves(const Catalog& catalog)
   Check(m.row == 3 && m.column == 8 && m.Selected() == id && m.Saved(), "lost selection on lower shelf");
   Check(m.ResumeMs() == 1234 && m.profiles[1].resumeMs.at(id) == 0, "sample profile isolation");
   Check(m.shelves.at(1).items.back() == id && m.User().trailers.front() == id, "sample history");
-  std::cout << "PASS: 200 distinct recommendations, genre tabs, sample artwork, detail return and profile state\n";
+  std::cout << "PASS: 26+ Home shelves of 20-30 titles, genre tabs, sample artwork, detail return and profile state\n";
 }
 
 void CheckEpisodes(const Catalog& catalog)
@@ -371,13 +392,43 @@ void CheckEpisodes(const Catalog& catalog)
   std::cout << "PASS: season selection, episode bounds, cancel and return for " << series << " series\n";
 }
 
+void CheckAstc(const Catalog& catalog)
+{
+  std::set<std::string> paths;
+  size_t                bytes = 0;
+  auto verify = [&](const std::string& path, unsigned block)
+  {
+    Check(paths.insert(path).second, "duplicate ASTC texture " + path);
+    const auto buffer = Dali::LoadImageFromFile(path.c_str());
+    const auto format = block == 4 ? Dali::Pixel::COMPRESSED_RGBA_ASTC_4x4_KHR : Dali::Pixel::COMPRESSED_RGBA_ASTC_6x6_KHR;
+    Check(buffer && buffer.GetPixelFormat() == format, "wrong ASTC format " + path);
+    const auto payload = 16u * ((buffer.GetWidth() + block - 1) / block) * ((buffer.GetHeight() + block - 1) / block);
+    Check(buffer.GetBufferSize() == payload, "wrong ASTC payload size " + path);
+    bytes += payload;
+  };
+  for(const auto& item : catalog.items)
+  {
+    verify(item.wide, 6);
+    verify(item.poster, 6);
+    verify(item.logo, 4);
+  }
+  verify(catalog.Icon("nav-search"), 4);
+  verify(catalog.Icon("nav-smile"), 4);
+  std::cout << "PASS: " << paths.size() << " ASTC textures loaded by DALi, " << bytes << " bytes total\n";
+}
+
 void Exercise()
 {
-  for(const auto& title : titles)
-    Check(std::ifstream(std::string(RESOURCES_DIR) + "media/" + title.image).good(), title.image);
-  Check(std::ifstream(std::string(RESOURCES_DIR) + "ui/nav-search.png").good(), "search");
-  Check(std::ifstream(std::string(RESOURCES_DIR) + "ui/nav-smile.png").good(), "profile");
   Catalog catalog;
+  if(catalog.astc)
+    CheckAstc(catalog);
+  else
+  {
+    for(const auto& title : titles)
+      Check(std::ifstream(std::string(RESOURCES_DIR) + "media/" + title.image).good(), title.image);
+    Check(std::ifstream(catalog.Icon("nav-search")).good(), "search");
+    Check(std::ifstream(catalog.Icon("nav-smile")).good(), "profile");
+  }
   std::cout << "Catalog: " << (catalog.local ? "local" : "synthetic") << ", " << catalog.items.size() << " titles\n";
   CheckSearch(catalog);
   CheckProfiles(catalog);
@@ -469,6 +520,17 @@ int DALI_EXPORT_API main(int argc, char** argv)
 {
   try
   {
+    // The optional TV package carries both formats. Keep original images
+    // as the default even when ASTC files have been installed.
+    while(argc > 1)
+    {
+      const std::string_view option(argv[1]);
+      if(option == "--astc") setenv("NETFLIX_TV_ASTC", "1", 1);
+      else if(option == "--image-log") setenv("NETFLIX_TV_IMAGE_LOG", "1", 1);
+      else break;
+      std::move(argv + 2, argv + argc + 1, argv + 1);
+      --argc;
+    }
     if(argc > 1 && std::string(argv[1]) == "--test")
     {
       NetflixTv::Exercise();

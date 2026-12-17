@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -108,6 +109,12 @@ struct BrowseModel
       account.resumeMs.resize(catalog.items.size());
       account.hiddenFromWatching.resize(catalog.items.size());
     }
+    // Seed 22 partial titles per demo profile. The guest starts with no history.
+    for(int i = 0; i < 19; ++i)
+    {
+      if(i < 17) profiles[0].percent[std::size(titles) + 2 * i] = 12 + i * 4;
+      profiles[1].percent[std::size(titles) + 2 * i + 1] = 85 - i * 4;
+    }
     shelves = ShelvesFor(HOME);
   }
   const Catalog&         catalog;
@@ -147,39 +154,89 @@ struct BrowseModel
     return shelf;
   }
 
-  // Reuse the same sample chart on Home and the matching category tab.
-  Shelf TopTen(Tab section) const
+  // Category tabs show the first ten entries of the Home chart.
+  Shelf Chart(Tab section, bool home = false) const
   {
-    const bool movies = section == MOVIES;
-    Shelf      chart{movies ? "오늘 대한민국의 TOP 10 영화" : "오늘 대한민국의 TOP 10 시리즈", {}, ShelfKind::RANKING};
-    chart.items.reserve(10);
+    const bool   movies = section == MOVIES;
+    const size_t limit  = home ? 20 : 10;
+    Shelf chart{movies ? (home ? "오늘 대한민국의 TOP 20 영화" : "오늘 대한민국의 TOP 10 영화")
+                       : (home ? "오늘 대한민국의 TOP 20 시리즈" : "오늘 대한민국의 TOP 10 시리즈"), {}, ShelfKind::RANKING};
+    chart.items.reserve(limit);
     for(int id : {7, 10, 8, 0, 11, 3, 6, 9, 2, 1, 4, 5})
-      if(catalog.items[id].movie == movies && chart.items.size() < 10) chart.items.push_back(id);
-    for(size_t id = std::size(titles); id < catalog.items.size() && chart.items.size() < 10; ++id)
+      if(catalog.items[id].movie == movies) chart.items.push_back(id);
+    for(size_t id = std::size(titles); id < catalog.items.size() && chart.items.size() < limit; ++id)
       if(catalog.items[id].movie == movies) chart.items.push_back(static_cast<int>(id));
     return chart;
   }
 
   Shelf NewReleases(Tab section) const
   {
-    // Use the latest batch of demo titles. Arrival order is independent of
-    // the release year and the sample rankings.
     Shelf shelf{"넷플릭스의 새로운 콘텐츠", {}};
-    for(size_t i = catalog.items.size(); i > std::size(titles) && shelf.items.size() < 16; --i)
+    const size_t limit = section == HOME ? 24 : 16;
+    for(size_t i = catalog.items.size(); i > std::size(titles) && shelf.items.size() < limit; --i)
       if(section == HOME || catalog.items[i - 1].movie == (section == MOVIES))
         shelf.items.push_back(static_cast<int>(i - 1));
     return shelf;
+  }
+
+  void AddCollections(std::vector<Shelf>& rows) const
+  {
+    // Interleave two genres so each collection contains 24 distinct titles.
+    struct Collection
+    {
+      const char* name;
+      const char* first;
+      const char* second;
+    };
+    static constexpr Collection collections[] = {
+      {"심장을 뛰게 하는 승부", "스포츠", "레이싱"},
+      {"우주와 미래를 넘나드는 SF", "SF 액션", "SF 모험"},
+      {"마음을 울리는 이야기", "휴먼 드라마", "로맨스"},
+      {"야생의 사계절", "자연 관찰", "자연 다큐멘터리"},
+      {"역사 속에 숨은 비밀", "시대극", "미스터리"},
+      {"무대 위의 별들", "공연", "음악 드라마"},
+      {"온 가족이 함께 떠나는 여행", "가족 모험", "푸드 여행"},
+      {"수평선 너머의 세계", "해양 모험", "해양 다큐멘터리"},
+      {"멈출 수 없는 질주", "레이싱", "SF 액션"},
+      {"사랑과 운명 사이", "로맨스", "시대극"},
+      {"아이들과 함께 보는 자연", "가족 모험", "자연 관찰"},
+      {"꿈을 향한 도전", "음악 드라마", "스포츠"},
+      {"낯선 세계로 떠나는 모험", "SF 모험", "해양 모험"},
+      {"마음이 따뜻해지는 한 끼", "푸드 여행", "휴먼 드라마"},
+      {"푸른 지구의 비밀", "자연 다큐멘터리", "해양 다큐멘터리"},
+      {"예측할 수 없는 전개", "미스터리", "SF 액션"},
+      {"설렘 가득한 음악과 사랑", "음악 드라마", "로맨스"},
+      {"현장의 열기 그대로", "공연", "스포츠"},
+      {"미지의 세계를 탐험하는 사람들", "해양 다큐멘터리", "SF 모험"}};
+    std::map<std::string, std::vector<int>> genres;
+    for(size_t id = std::size(titles); id < catalog.items.size(); ++id)
+      genres[SearchPanel::Genre(catalog.items[id])].push_back(static_cast<int>(id));
+    for(const auto& group : collections)
+    {
+      Shelf shelf{group.name, {}};
+      auto& a = genres.at(group.first);
+      auto& b = genres.at(group.second);
+      for(size_t i = 0; i < std::max(a.size(), b.size()); ++i)
+      {
+        if(i < a.size()) shelf.items.push_back(a[i]);
+        if(i < b.size()) shelf.items.push_back(b[i]);
+      }
+      // Show different covers first when a genre appears in another row.
+      for(auto* ids : {&a, &b})
+        std::rotate(ids->begin(), ids->begin() + ids->size() / 3, ids->end());
+      rows.push_back(std::move(shelf));
+    }
   }
 
   std::vector<Shelf> ShelvesFor(int section) const
   {
     if(section == SEARCH) return {};
     if(section == SERIES) return {Recommendations({"추천 시리즈", {2, 0, 4, 7, 8, 10}}, SERIES),
-                                  TopTen(SERIES),
+                                  Chart(SERIES),
                                   Recommendations({"몰아보기 좋은 시리즈", {7, 10, 0, 4}}, SERIES, true),
                                   NewReleases(SERIES)};
     if(section == MOVIES) return {Recommendations({"추천 영화", {1, 3, 5, 6, 9, 11}}, MOVIES),
-                                  TopTen(MOVIES),
+                                  Chart(MOVIES),
                                   Recommendations({"주말에 보기 좋은 영화", {9, 6, 11, 3}}, MOVIES, true),
                                   NewReleases(MOVIES)};
     const auto& user = User();
@@ -202,12 +259,23 @@ struct BrowseModel
       return rows;
     }
     rows.push_back(Recommendations({"오늘의 추천 작품", {1, 2, 3, 5, 0, 4, 6, 7}}, HOME));
-    if(!watching.items.empty()) rows.push_back(watching);
-    rows.push_back(TopTen(SERIES));
+    auto& first = rows.back().items;
+    // Include both ends of the catalog at the wrap boundary.
+    first.erase(first.begin() + 16, first.end() - 8);
+    if(!watching.items.empty())
+    {
+      if(watching.items.size() > 30) watching.items.resize(30);
+      rows.push_back(std::move(watching));
+    }
+    rows.push_back(Chart(SERIES, true));
     rows.push_back(Recommendations({"지금 뜨는 콘텐츠", {7, 10, 8, 0, 11, 3, 6, 9}}, HOME, true));
-    rows.push_back(TopTen(MOVIES));
+    rows.back().items.resize(30);
+    rows.push_back(Chart(MOVIES, true));
     rows.push_back(Recommendations({"몰아보기 좋은 시리즈", {10, 4, 8, 0}}, SERIES));
+    rows.back().items.resize(24);
     rows.push_back(Recommendations({"오늘 밤 영화 한 편", {6, 11, 9, 5}}, MOVIES, true));
+    rows.back().items.resize(24);
+    AddCollections(rows);
     rows.push_back(NewReleases(HOME));
     return rows;
   }

@@ -7,14 +7,16 @@ gbs_command=(gbs)
 if [[ -n ${GBS_CONF:-} ]]; then gbs_command+=(--conf "$(realpath "$GBS_CONF")"); fi
 offline=()
 base_only=()
+textures=()
 export_dir=
 while (( $# )); do
   case "$1" in
-    --offline) offline=(--check); shift ;;
+    --offline) offline=(--offline); shift ;;
+    --astc) textures=(--astc); shift ;;
     --base-only) base_only=(--base-only); shift ;;
     --export-dir) export_dir=$(realpath -m "$2"); shift 2 ;;
     --help|-h)
-      echo "Usage: $0 [--offline] [--base-only] [--export-dir DIR] [gbs build options, e.g. -A armv7l]"
+      echo "Usage: $0 [--offline] [--base-only | --astc] [--export-dir DIR] [gbs build options, e.g. -A armv7l]"
       echo "NETFLIX_TV_MEDIA selects the private cache. --offline disables media downloads."
       exit 0 ;;
     *) break ;;
@@ -25,7 +27,7 @@ done
 # remote, so that private media never enters the developer's Git object store.
 stage=$(mktemp -d /tmp/dali-netflix-gbs.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
-"$here/download-media.py" "${offline[@]}" "${base_only[@]}" --stage "$stage/private-media"
+"$here/download-media.py" "${offline[@]}" "${base_only[@]}" "${textures[@]}" --stage "$stage/private-media"
 mkdir -p "$stage/$app" "$stage/samples/tv-demo/tv-home" "$stage/samples/video-view/res" "$stage/packaging"
 cp "$here/../../common.cmake" "$stage/samples/"
 cp "$here/../search-keyboard.h" "$stage/samples/tv-demo/"

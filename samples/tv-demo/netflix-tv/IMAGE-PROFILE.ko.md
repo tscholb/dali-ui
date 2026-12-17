@@ -20,6 +20,37 @@ export NETFLIX_TV_MEDIA="$HOME/.cache/dali/netflix-tv"
 - 앱은 시작 시 목록만 읽고 이미지 로드는 기존 뷰 수명에 따른다. `samples/art.tsv`가 없는 로컬 설치와 기본 데모는 공유 JPEG를 그대로 사용한다. 직접 분석한 HAR로 만든 세트는 별도 폴더에 두고 `NETFLIX_TV_ART`로 지정한다. 기본 생성 폴더는 다운로드 스크립트가 누락과 손상을 검사하고 복구한다.
 - [GBS 빌드](GBS.ko.md)는 기본 미디어 폴더 아래의 `samples`만 함께 묶는다. 별도 생성 폴더와 HAR는 들어가지 않는다.
 
+## 요청과 현재 텍스처 수 확인
+
+```sh
+./run.sh --image-log --build 2>&1 | grep --line-buffered -F '[NetflixImage]'
+./run.sh --image-log --image-audit > /tmp/tv.csv 2> /tmp/tv.log
+grep -F '[NetflixImage] event=settled' /tmp/tv.log
+```
+
+`--image-log` 또는 `NETFLIX_TV_IMAGE_LOG=1`을 켜면 [이미지 계측 코드](image-trace.h)가 정적 이미지의 `SetResourceUrl` 호출과 준비 신호를 기록한다. 데스크톱은 표준 오류, Tizen은 DALi 로그로 출력한다. 영상 프레임은 제외한다. 로그가 필요한 실행에서만 켠다.
+
+| 항목 | 읽는 법 |
+| --- | --- |
+| `event=SetResourceUrl` | `requests`는 URL 설정 누계, `unique_requests`는 중복 경로를 뺀 누계다. `file`은 파일명이다. |
+| `event=ready`, `event=failed` | `ready_events`는 준비 신호 누계, `unique_ready`는 한 번이라도 준비된 고유 경로 수, `failures`는 실패 신호 누계다. 재부착과 캐시 재사용으로 신호가 반복되거나 교체로 요청이 취소될 수 있다. |
+| `event=loading`, `event=settled` | 전환 또는 준비 중인 표본과 안정된 표본이다. `row`와 `column`은 0부터 센다. 홈 대표작은 `row=-1`이다. |
+| `current_cards`, `next_cards`, `prefetch` | 현재 줄과 아래 줄의 카드 수에 여유분이 포함된다. `prefetch`는 그중 숨겨 둔 카드 합계다. |
+| `views`, `ready_views`, `pending`, `failed_views` | 로고와 UI 아이콘까지 포함한 현재 정적 이미지 뷰의 전체, 준비, 대기, 실패 수다. |
+| `bound_textures`, `peak_bound` | 현재 렌더러에 연결된 서로 다른 DALi 텍스처 핸들 수와 관측 표본 중 최댓값이다. 두 뷰가 같은 텍스처를 쓰면 한 번 센다. |
+
+실행 중에는 전환을 시작하면 100ms 간격으로 안정될 때까지 표본을 수집한다. 모의 창은 전환과 로드가 끝난 뒤 직접 표본을 수집한다. 씬에서 분리된 캐시, 드라이버 내부 할당, 물리 GPU 메모리 상주량은 이 로그로 알 수 없다.
+
+## 선택 사항인 ASTC 변환
+
+```sh
+./download-media.py --offline --astc
+./download-media.py --check --astc
+./run.sh --astc --image-log --build
+```
+
+변환 시 Python Pillow와 Arm `astcenc`가 필요하다. PATH에 없다면 `ASTCENC`에 실행 파일의 절대 경로를 지정한다. 기존 원본은 그대로 두고 미디어 폴더 아래 `astc/`에 가로 스틸과 포스터 408개는 6×6, 로고와 UI 아이콘 206개는 4×4로 저장한다. 영상은 변환하지 않는다. 변환 결과가 있어도 기본 형식은 바뀌지 않는다. ASTC 지원 기기에서만 `--astc` 또는 `NETFLIX_TV_ASTC=1`로 선택하고 `NETFLIX_TV_ART`는 해제한다.
+
 ## 화면별 파일 비교
 
 ```sh
@@ -27,10 +58,11 @@ NETFLIX_TV_ART=off ./run.sh --image-audit > /tmp/tv-shared.csv
 ./run.sh --image-audit > /tmp/tv-webp.csv
 ```
 
-1920×1080 DALi 모의 창에서 영상 자동 재생을 끄고 홈 → 첫 추천 행 → 오른쪽 199회 → 마지막 작품 상세 → 복귀 순으로 이동한다. 매번 화면 전환과 이미지 로드가 끝난 뒤 뷰에 연결된 작품 이미지 경로를 집계한다. UI 아이콘과 영상은 제외한다.
+1920×1080 DALi 모의 창에서 영상 자동 재생을 끄고 홈 전체의 각 줄에서 모든 작품을 오른쪽으로 탐색한 뒤 첫 작품으로 순환한다. 첫 줄에서는 마지막 작품의 상세 진입과 복귀도 검사한다. 매번 화면 전환과 이미지 로드가 끝난 뒤 뷰에 연결된 작품 이미지 경로를 집계한다. 숨은 포스터를 포함하며 UI 아이콘과 영상은 제외한다.
 
 | 열 | 의미 |
 | --- | --- |
+| row, column | 0부터 시작하는 선반과 열 번호. 대표작은 둘 다 -1이다. |
 | unique_active | 현재 연결된 서로 다른 작품 이미지 경로 수 |
 | added_since_previous | 직전 화면에 없었던 경로 수. 이전에 본 경로가 다시 추가될 수 있다. |
 | unique_seen | 시나리오 시작부터 현재까지 연결된 고유 경로 수 |

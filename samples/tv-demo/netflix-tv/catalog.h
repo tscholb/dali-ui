@@ -63,15 +63,39 @@ inline std::string MediaDirectory()
   return Setting("NETFLIX_TV_MEDIA");
 }
 
+inline bool UseAstc()
+{
+  const auto mode = Setting("NETFLIX_TV_ASTC");
+  if(mode == "1") return true;
+  if(mode == "0") return false;
+  if(!mode.empty()) throw std::runtime_error("NETFLIX_TV_ASTC must be 0 or 1");
+  return false;
+}
+
 struct Catalog
 {
   std::vector<Artwork> items;
   bool                 local{false};
   bool                 scaledSamples{false};
+  bool                 astc{UseAstc()};
+  std::string          icons{std::string(RESOURCES_DIR) + "ui/"};
+
+  std::string Icon(const std::string& name) const
+  {
+    return icons + name + (astc ? ".astc" : ".png");
+  }
 
   explicit Catalog(const std::string& root = MediaDirectory())
   : items(std::size(titles))
   {
+    if(astc)
+    {
+      if(root.empty() || !Setting("NETFLIX_TV_ART").empty())
+        throw std::runtime_error("ASTC requires the full local catalog and NETFLIX_TV_ART unset");
+      icons = root + "/astc/ui/";
+      if(!std::ifstream(Icon("nav-search")) || !std::ifstream(Icon("nav-smile")))
+        throw std::runtime_error("Missing ASTC icons. Run download-media.py --offline --astc");
+    }
     if(root.empty())
     {
       for(size_t i = 0; i < items.size(); ++i)
@@ -92,6 +116,14 @@ struct Catalog
   }
 
 private:
+  void SetImages(Artwork& item, const std::string& base) const
+  {
+    const char* extension = astc ? ".astc" : ".webp";
+    item.wide             = base + "-wide" + extension;
+    item.poster           = base + "-poster" + extension;
+    item.logo             = base + "-logo" + extension;
+  }
+
   void LoadLocal(const std::string& root)
   {
     std::ifstream input(root + "/titles.tsv");
@@ -125,9 +157,7 @@ private:
       else if(id == "81653386") item.episodes = {12, 12, 14};
       item.movie = item.episodes.empty() && item.info.find("시즌") == std::string::npos;
       const std::string base = root + "/" + id;
-      item.wide              = base + "-wide.webp";
-      item.poster            = base + "-poster.webp";
-      item.logo              = base + "-logo.webp";
+      SetImages(item, astc ? root + "/astc/" + id : base);
       item.logoRatio         = float(w) / h;
       for(const auto* path : {&item.wide, &item.poster, &item.logo})
         if(!std::ifstream(*path).good()) throw std::runtime_error("Missing " + *path);
@@ -178,7 +208,7 @@ private:
     if(dir == "off") return;
     const auto base = (dir.empty() ? root + "/samples" : dir) + "/";
     std::ifstream input(base + "art.tsv");
-    if(!input && dir.empty()) return; // Original 12-title installs remain usable.
+    if(!input && dir.empty() && !astc) return; // Original 12-title installs remain usable.
     if(!input) throw std::runtime_error("Missing " + base + "art.tsv");
     // Only read metadata at startup. The full file check runs under --test.
     std::string line;
@@ -191,11 +221,8 @@ private:
          !(std::istringstream(line.substr(prefix.size())) >> width >> height) ||
          width <= 0 || height <= 0 || width > 4096 || height > 2160)
         throw std::runtime_error("Invalid art.tsv for sample " + std::to_string(id));
-      const auto path = base + std::to_string(id);
-      item.wide       = path + "-wide.webp";
-      item.poster     = path + "-poster.webp";
-      item.logo       = path + "-logo.webp";
-      item.logoRatio  = float(width) / height;
+      SetImages(item, (astc ? root + "/astc/samples/" : base) + std::to_string(id));
+      item.logoRatio = float(width) / height;
     }
     if(std::getline(input, line)) throw std::runtime_error("Extra entries in art.tsv");
     scaledSamples = true;

@@ -9,6 +9,7 @@
 #include <string_view>
 #include <tuple>
 #include "browse-model.h"
+#include "image-trace.h"
 #include "video-player.h"
 
 namespace NetflixTv
@@ -65,6 +66,8 @@ public:
   void Unmount()
   {
     StopTour();
+    if(imageTimer) imageTimer.Stop();
+    imageTimer.Reset();
     EndDetailPreview();
     detailUi.Reset();
     DisconnectAll();
@@ -92,7 +95,26 @@ public:
     return bool(motion);
   }
 
+  bool LogImages()
+  {
+    const bool shelf = model.tab != SEARCH && model.row >= 0 &&
+                       (model.focus == BrowseModel::CONTENT || model.focus == BrowseModel::MENU);
+    return images.Snapshot(canvas, model.tab, model.row, model.column, Moving(), shelf);
+  }
+
 private:
+  void ScheduleImageLog()
+  {
+    if(!images.enabled) return;
+    // A ready callback can arrive before the new renderer is attached.
+    if(!imageTimer)
+    {
+      imageTimer = Timer::New(100);
+      imageTimer.TickSignal().Connect(this, &BrowseView::LogImages);
+    }
+    if(!imageTimer.IsRunning()) imageTimer.Start();
+  }
+
   void Terminate(Application)
   {
     Unmount();
@@ -157,6 +179,7 @@ private:
     ImageView   photo, logo;
     std::string path;
     bool        used{};
+    bool        prefetch{};
   };
   using CardKey = std::tuple<int, int, int>; // tab, row and title, independent of column
 
@@ -222,19 +245,21 @@ private:
     Decorate(shade, x, y, w, h, radius);
   }
 
-  ImageView Photo(const std::string& path, float width, float height, bool fit = false)
+  ImageView Photo(const std::string& path, float width, float height, bool fit = false, int row = -1)
   {
     auto image = ImageView::New();
     image.SetSynchronousLoading(false);
     image.SetLoadPolicy(Ui::Image::LoadPolicy::ATTACHED);
     image.SetReleasePolicy(Ui::Image::ReleasePolicy::DETACHED);
     image.SetImageLoadWithViewSizeEnabled(false);
+    // ASTC contains straight alpha. DALi cannot premultiply compressed blocks.
+    if(catalog.astc) image.SetPreMultiplyAlphaOnLoadEnabled(false);
     image.SetFittingMode(fit ? Ui::Image::FittingMode::FIT_KEEP_ASPECT_RATIO : Ui::Image::FittingMode::OVER_FIT_KEEP_ASPECT_RATIO);
     // All artwork has a fixed layout. Set it before the URL so ImageView
     // can create the visual without probing the file for its natural size.
     image.SetRequestedWidth(width * scale);
     image.SetRequestedHeight(height * scale);
-    image.SetResourceUrl(path.c_str());
+    images.Bind(image, path, row, true);
     return image;
   }
 
@@ -278,7 +303,7 @@ private:
     const bool profileSelected = model.focus == BrowseModel::MENU && model.cursor == BrowseModel::profileButton;
     if(profileSelected) Box(margin - 8, 37, 66, 66, white, 12).SetName("profile-focus");
     Box(margin, 45, 50, 50, model.User().color, 6);
-    if(!profile) profile = Photo(std::string(RESOURCES_DIR) + "ui/nav-smile.png", 42, 42, true);
+    if(!profile) profile = Photo(catalog.Icon("nav-smile"), 42, 42, true);
     Decorate(profile, margin + 4, 49, 42, 42);
     LabelAt("▾", 122, 44, 28, 52, 19, 0xcccccc, false, true);
     constexpr float centers[] = {544, 660, 832, 1004, 1242};
@@ -296,7 +321,7 @@ private:
       }
       if(i == SEARCH)
       {
-        if(!search) search = Photo(std::string(RESOURCES_DIR) + "ui/nav-search.png", 34, 34, true);
+        if(!search) search = Photo(catalog.Icon("nav-search"), 34, 34, true);
         search.SetImageColor(ColorOf(tabFocused ? ink : white));
         Decorate(search, centers[i] - 17, 53, 34, 34);
       }
@@ -348,7 +373,7 @@ private:
       const float x       = 550 + 290 * i;
       if(hot) Box(x - 8, 418, 256, 256, white, 22).SetName("profile-selection");
       Box(x, 426, 240, 240, account.color, 16);
-      Decorate(Photo(std::string(RESOURCES_DIR) + "ui/nav-smile.png", 156, 156, true), x + 42, 468, 156, 156);
+      Decorate(Photo(catalog.Icon("nav-smile"), 156, 156, true), x + 42, 468, 156, 156);
       LabelAt(account.name, x, 687, 240, 60, 33, hot ? white : 0xb4b4b4, hot, true);
       if(i == model.profile) LabelAt("현재 프로필", x, 751, 240, 44, 22, 0x999999, false, true);
     }
@@ -432,7 +457,7 @@ private:
   {
     const auto& user = model.User();
     const int   id   = model.Selected();
-    if(kind == ShelfKind::RANKING) return "오늘의 TOP 10";
+    if(kind == ShelfKind::RANKING) return model.tab == HOME ? "오늘의 TOP 20" : "오늘의 TOP 10";
     if(kind == ShelfKind::TRAILERS) return "시청한 예고편";
     if(kind == ShelfKind::REMINDERS) return "✓  알림 설정";
     if(kind == ShelfKind::LIKED) return "✓  " + RatingText(model.CurrentRating());
@@ -505,18 +530,24 @@ private:
     ClearMotion();
   }
 
-  void OpenCard(int row, int id, float x, float y, float w, float h, float radius, bool selected)
+  void OpenCard(int row, int id, float x, float y, float w, float h, float radius, bool selected, bool prefetch = false)
   {
     const auto& title = catalog.items[id];
     auto&       c     = cards[{model.tab, row, id}];
     c.used            = true;
+    const char* warmName = row == model.row ? "prefetch-current" : "prefetch-next";
+    if(prefetch && c.prefetch)
+    {
+      c.frame.SetName(warmName);
+      return;
+    }
     const auto& path  = selected ? title.wide : title.poster;
     if(!c.frame)
     {
       c.frame = View::New();
       c.frame.SetClippingMode(ClippingMode::CLIP_TO_BOUNDING_BOX);
       c.frame.SetBackgroundColor(ColorOf(0x202024));
-      c.photo = Photo(path, w, h);
+      c.photo = Photo(path, w, h, false, row);
       c.path  = path;
       c.frame.Add(c.photo);
       canvas.Add(c.frame);
@@ -532,7 +563,7 @@ private:
       }
       if(path != c.path)
       {
-        c.photo.SetResourceUrl(path.c_str());
+        images.Bind(c.photo, path, row);
         c.path = path;
       }
       c.frame.RaiseToTop();
@@ -542,9 +573,20 @@ private:
       c.logo.Unparent();
       c.logo.Reset();
     }
+    const bool wasPrefetched = c.prefetch;
+    c.prefetch = prefetch;
+    if(prefetch != wasPrefetched) c.frame.SetVisible(!prefetch);
+    if(prefetch)
+    {
+      // ATTACHED loads the image without drawing a frame or adding overlays.
+      c.frame.SetName(warmName);
+      Place(c.frame, x, y, w, h, radius);
+      Place(c.photo, 0, 0, w, h, radius);
+      return;
+    }
     const auto  pos      = c.frame.GetCurrentProperty<Vector3>(Actor::Property::POSITION);
     const auto  oldSize  = c.frame.GetCurrentProperty<Vector3>(Actor::Property::SIZE);
-    const auto  oldWidth = oldSize.x;
+    const auto  oldWidth = wasPrefetched ? 0.f : oldSize.x;
     const float opacity  = c.frame.GetCurrentProperty<float>(Actor::Property::OPACITY);
     Place(c.frame, x, y, w, h, radius);
     Place(c.photo, 0, 0, w, h, radius);
@@ -784,7 +826,7 @@ private:
     {
       const float w = std::min(maxW, maxH * t.logoRatio);
       const float h = w / t.logoRatio;
-      if(!active->logo) active->logo = Photo(t.logo, w, h, true);
+      if(!active->logo) active->logo = Photo(t.logo, w, h, true, model.row);
       if(active->logo.GetParent() != parent)
       {
         if(active->logo.GetParent()) active->logo.Unparent();
@@ -944,6 +986,7 @@ private:
     LayoutOffscreen();
     motion.FinishedSignal().Connect(this, &BrowseView::Done);
     motion.Play();
+    ScheduleImageLog();
   }
 
   void ShelfAt(int row, float y, bool peek)
@@ -957,7 +1000,8 @@ private:
     const int   first = peek ? 0 : model.column + (dx < 0 ? 1 : 0);
     float       x     = dx ? margin + wide + gap - (dx > 0 ? pitch : 0.f) : margin;
     const float limit = 1920.f + (dx < 0 ? pitch : 0.f);
-    for(int slot = 0; slot < count && x < limit; ++slot)
+    int slot = 0;
+    for(; slot < count && x < limit; ++slot)
     {
       const int   index    = shelf.Wrap(first + slot);
       const int   id       = shelf.items[index];
@@ -1012,6 +1056,19 @@ private:
       }
       parent = canvas;
       x += w + gap;
+    }
+    if(model.tab == HOME && !dx)
+    {
+      // Keep two previous titles and fill the remaining slots ahead. Reuse
+      // the same attached ImageView when a poster slides into the viewport.
+      const int total  = std::min(count, 9);
+      const int behind = std::min(2, total - slot);
+      for(int offset = -behind; offset < total - behind; ++offset)
+      {
+        if(offset >= 0 && offset < slot) continue;
+        const int id = shelf.items[shelf.Wrap(first + offset)];
+        OpenCard(row, id, 1920.f, y, PosterWidth(), cardHeight, 14, false, true);
+      }
     }
   }
 
@@ -1097,7 +1154,7 @@ private:
       }
       auto       v   = it->second.frame;
       const auto row = std::get<1>(it->first);
-      if(dy > 0 && row == model.row - 1)
+      if(dy > 0 && row == model.row - 1 && !it->second.prefetch)
       {
         auto pos = v.GetCurrentProperty<Vector3>(Actor::Property::POSITION);
         Track(v, Actor::Property::POSITION_Y, pos.y, pos.y - (row < 0 ? 798 : 771) * scale);
@@ -1126,6 +1183,7 @@ private:
       motion.FinishedSignal().Connect(this, &BrowseView::Done);
       motion.Play();
     }
+    ScheduleImageLog();
   }
 
   void WindowStateChanged()
@@ -1233,6 +1291,8 @@ private:
   PositionSize            viewport{};
   Catalog                 catalog;
   BrowseModel             model{catalog};
+  ImageTrace              images;
+  Timer                   imageTimer;
   Application             application;
   Window                  window;
   float                   scale{1.f};

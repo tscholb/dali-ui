@@ -120,6 +120,7 @@ void Exercise()
       Require(std::chrono::steady_clock::now() < until, "Pending UI at " + key);
       std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
+    controller.LogImages();
   };
   auto run = [&](const std::string& key, int id, int posters, int peeks)
   {
@@ -160,7 +161,45 @@ void Exercise()
     return selected;
   };
 
+  const NetflixTv::BrowseModel reference(catalog);
+  auto checkWindow = [&](int row, int column)
+  {
+    // Check exact URLs on both sides of the wrap, including invisible views.
+    for(bool next : {false, true})
+    {
+      const int index = row + (next ? 1 : 0);
+      const auto warm = Find(canvas, next ? "prefetch-next" : "prefetch-current");
+      if(index < 0 || index >= static_cast<int>(reference.shelves.size()))
+      {
+        Require(warm.empty(), "Prefetch beyond Home");
+        continue;
+      }
+      const auto& shelf = reference.shelves[index];
+      auto visible = Find(canvas, next ? "peek" : "poster");
+      if(!next) visible.push_back(Find(canvas, "selection").at(0));
+      Require(visible.size() + warm.size() == 9, "Incorrect Home load window");
+      std::multiset<std::string> actual, expected;
+      for(auto card : warm)
+      {
+        Require(!card.IsVisible(), "Prefetch made visible");
+        visible.push_back(card);
+      }
+      for(auto card : visible)
+      {
+        auto image = ImageView::DownCast(card.GetChildAt(0));
+        Require(image.GetRendererCount() > 0, "Missing renderer on loaded poster");
+        actual.insert(image.GetResourceUrl().CStr());
+      }
+      for(int offset = -2; offset <= 6; ++offset)
+      {
+        const auto& title = catalog.items[shelf.items[shelf.Wrap((next ? 0 : column) + offset)]];
+        expected.insert(!next && offset == 0 ? title.wide : title.poster);
+      }
+      Require(actual == expected, "Wrong Home load window on row " + std::to_string(index));
+    }
+  };
   auto hero = run("", 0, 0, 6);
+  checkWindow(-1, 0);
   Require(Width(hero) == 1792.f && X(hero) == 64.f, "Hero geometry");
   auto menu = [&] { return Find(canvas, "navigation").at(0); };
   Require(Find(menu(), "tab-underline").size() == 1 && Find(menu(), "tab-focus").empty() &&
@@ -174,8 +213,8 @@ void Exercise()
       paths.insert(item.poster);
       if(!item.logo.empty()) paths.insert(item.logo);
     }
-    std::cout << "ART,action,column,unique_active,added_since_previous,unique_seen,file_bytes_active" << std::endl;
-    auto measure = [&](const char* action, int column)
+    std::cout << "ART,action,column,unique_active,added_since_previous,unique_seen,file_bytes_active,row" << std::endl;
+    auto measure = [&](const char* action, int row, int column)
     {
       std::set<std::string> active;
       CollectArt(canvas, paths, active);
@@ -190,20 +229,34 @@ void Exercise()
         seen.insert(path);
       }
       std::cout << "ART," << action << ',' << column << ',' << active.size() << ',' << added << ','
-                << seen.size() << ',' << bytes << std::endl;
+                << seen.size() << ',' << bytes << ',' << row << std::endl;
       previous = std::move(active);
     };
-    measure("home", -1);
-    const auto row = NetflixTv::BrowseModel(catalog).shelves.front().items;
-    for(size_t i = 0; i < row.size(); ++i)
+    measure("home", -1, -1);
+    for(int r = 0; r < static_cast<int>(reference.shelves.size()); ++r)
     {
-      run(i ? "Right" : "Down", row[i], 3, 5);
-      measure(i ? "right" : "down", static_cast<int>(i));
+      const auto& row = reference.shelves[r].items;
+      const int peeks = r + 1 < static_cast<int>(reference.shelves.size()) ? 6 : 0;
+      for(int i = 0; i < static_cast<int>(row.size()); ++i)
+      {
+        run(i ? "Right" : "Down", row[i], 3, peeks);
+        checkWindow(r, i);
+        measure(i ? "right" : "down", r, i);
+      }
+      if(!r)
+      {
+        const int last = static_cast<int>(row.size()) - 1;
+        run("Return", row.back(), 0, 0);
+        Require(Find(canvas, "prefetch-current").empty() && Find(canvas, "prefetch-next").empty(), "Retained Home prefetch in detail");
+        measure("detail", r, last);
+        run("Escape", row.back(), 3, peeks);
+        checkWindow(r, last);
+        measure("back", r, last);
+      }
+      run("Right", row.front(), 3, peeks);
+      checkWindow(r, 0);
+      measure("wrap", r, 0);
     }
-    run("Return", row.back(), 0, 0);
-    measure("detail", static_cast<int>(row.size()) - 1);
-    run("Escape", row.back(), 3, 5);
-    measure("back", static_cast<int>(row.size()) - 1);
     controller.Unmount();
     return;
   }
@@ -217,7 +270,7 @@ void Exercise()
   settle("profiles");
   Require(Find(canvas, "profile-picker").size() == 1 && Find(canvas, "selection").empty() && Find(canvas, "profile-selection").size() == 1, "Profile picker overlay");
   run("Return", 0, 0, 6);
-  run("Down", 1, 3, 3);
+  run("Down", 1, 3, 6);
   // The family profile has two reminders. Repeats and reversals both
   // revisit the same index, but must slide in different directions.
   for(const auto* key : {"Escape", "Right", "Right", "Right", "Down", "Down", "Down"}) send(key);
@@ -243,8 +296,8 @@ void Exercise()
   run("Home", 0, 0, 6);
   std::cout << "PASS: two-title wrap and single-title preview continuity\n";
   // Use the family profile's movie, leaving the main profile's history untouched.
-  run("Down", 1, 3, 3);
-  run("Down", 1, 2, 6);
+  run("Down", 1, 3, 6);
+  run("Down", 1, 3, 6);
   auto watchingDetail = run("Return", 1, 0, 0);
   auto watchingPanel = [&] { return Find(watchingDetail, "detail-ui").at(0); };
   for(int i = 0; i < 7; ++i) send("Down");
@@ -257,7 +310,7 @@ void Exercise()
   run("Return", 1, 0, 0);
   Require(Find(watchingPanel(), "remove-watching").size() == 1, "Unable to undo removal");
   run("Return", 1, 0, 0);
-  run("Escape", 3, 1, 6);
+  run("Escape", 3, 3, 6);
   run("Home", 0, 0, 6);
   std::cout << "PASS: remove and undo from detail, focus moves to next item\n";
   send("Escape");
@@ -313,7 +366,10 @@ void Exercise()
     auto h = entering.GetCurrentProperty<Vector3>(Actor::Property::SIZE).y;
     Require(h > 442.f && h < 512.f, "Instant height change on Down");
   }
-  auto first = run("", 1, 3, 5);
+  auto first = run("", 1, 3, 6);
+  checkWindow(0, 0);
+  auto preloaded = Find(canvas, "prefetch-current");
+  Require(preloaded.size() == 5, "Missing offscreen posters");
   Require(first == entering && !hero.GetParent(), "Hero exit or shelf reuse failed");
   auto ring = Find(canvas, "focus-ring").at(0);
   Require(Width(ring) == 912.f && X(ring) == 64.f, "First focus ring geometry");
@@ -333,7 +389,11 @@ void Exercise()
   Require(Find(canvas, "focus-ring").size() == 1 && ring.GetParent() == canvas && X(ring) == 64.f &&
             Find(first, "focus-ring").empty() && Find(next, "focus-ring").empty(),
           "Card motion dragged or duplicated focus");
-  auto active = run("", 2, 3, 5);
+  auto active = run("", 2, 3, 6);
+  checkWindow(0, 1);
+  auto revealed = Find(canvas, "poster").back();
+  Require(std::find(preloaded.begin(), preloaded.end(), revealed) != preloaded.end(), "Prefetched card recreated");
+  preloaded.clear();
   Require(active == next && active.GetChildAt(0) == image && !first.GetParent(), "Card reuse or exit failed");
   Require(Width(active) == 912.f && X(active) == 64.f, "Final layout");
   // The portrait comes back out from beneath the still on a left press.
@@ -348,7 +408,7 @@ void Exercise()
       emerging = true;
   Require(emerging, "Missing emerging poster");
   Require(peek.GetChildAt(1) == shade, "Horizontal scroll rebuilt the next shelf");
-  run("", 1, 3, 5);
+  run("", 1, 3, 6);
   Require(image.GetCurrentProperty<Vector3>(Actor::Property::SCALE) == Vector3::ONE, "Poster scale did not settle");
   send("Right");
   for(int i = 0; i < 4; ++i) frame();
@@ -356,7 +416,7 @@ void Exercise()
   send("Right");
   frame();
   Require(original.GetParent() && Width(original) == 912.f, "Interrupted movement displaced front card");
-  active      = run("Left", 2, 3, 5);
+  active      = run("Left", 2, 3, 6);
   auto detail = run("Return", 2, 0, 0);
   auto panel  = [&]
   { return Find(detail, "detail-ui").at(0); };
@@ -501,18 +561,18 @@ void Exercise()
   run("Up", 2, 0, 0);
   Require(Find(panel(), "rating-option").empty() && Find(panel(), "like").size() == 1, "Rating row did not collapse");
   std::cout << "PASS: expand, move and collapse three rating options in details\n";
-  Require(run("Escape", 2, 3, 5) == detail, "Selection changed on back");
-  run("Left", 1, 3, 5);
+  Require(run("Escape", 2, 3, 6) == detail, "Selection changed on back");
+  run("Left", 1, 3, 6);
   run("Return", 1, 0, 0);
   Require(Find(canvas, "episodes").empty(), "Episode action on a movie");
-  run("Escape", 1, 3, 5);
-  detail = run("Right", 2, 3, 5);
+  run("Escape", 1, 3, 6);
+  detail = run("Right", 2, 3, 6);
   std::cout << "PASS: series-only episode list, season change, episode focus and return\n";
   auto previousImage = detail.GetChildAt(0);
   send("Right");
   for(int i = 0; i < 5; ++i) frame();
   Require(X(detail) == 64.f && detail.GetParent(), "Selection slid away early");
-  auto reversed = run("Left", 2, 3, 5);
+  auto reversed = run("Left", 2, 3, 6);
   Require(reversed == detail && reversed.GetChildAt(0) == previousImage &&
             X(reversed) == 64.f && reversed.GetCurrentProperty<float>(Actor::Property::OPACITY) == 1.f,
           "Reversing recreated or lost the previous still");
@@ -522,14 +582,13 @@ void Exercise()
     frame();
     Require(Find(canvas, "selection").size() <= 2, "Outgoing card backlog");
   }
-  active = run("", 2, 3, 5);
+  active = run("", 2, 3, 6);
   Require(Width(active) == 912 && X(active) == 64, "Interrupted motion");
-  run("Escape", 2, 3, 5);
+  run("Escape", 2, 3, 6);
   Require(Find(menu(), "tab-underline").empty() && Find(menu(), "tab-focus").size() == 1, "Back to top menu");
-  run("Right", 2, 3, 5);
+  run("Right", 2, 3, 6);
   run("Down", 2, 3, 6);
   Require(Find(menu(), "tab-underline").size() == 1 && Find(menu(), "tab-focus").empty(), "Tab after leaving menu");
-  const NetflixTv::BrowseModel reference(catalog);
   auto seriesChart = run("Down", 7, 3, 6);
   Require(Find(seriesChart, "rank").size() == 1, "Missing series chart");
   run("Down", 7, 3, 6);
@@ -557,7 +616,7 @@ void Exercise()
   };
   const auto firstSample = static_cast<int>(std::size(NetflixTv::titles));
   const auto lastSample  = static_cast<int>(catalog.items.size()) - 1;
-  first                  = run("Down", 1, 3, 5);
+  first                  = run("Down", 1, 3, 6);
   ring                   = Find(canvas, "focus-ring").at(0);
   next                   = Find(canvas, "poster").at(0);
   send("Left");
@@ -565,9 +624,10 @@ void Exercise()
   Require(controller.Moving() && X(next) > 994.f && X(next) < 994.f + width + 18.f &&
             X(first) == 64.f && Above(first, next) && X(ring) == 64.f,
           "First to last did not slide right");
-  Require(run("Right", 1, 3, 5) == first, "Reversing across first lost foreground");
+  Require(run("Right", 1, 3, 6) == first, "Reversing across first lost foreground");
   checkPosters({2, 3, 5});
-  auto last = run("Left", lastSample, 3, 5);
+  auto last = run("Left", lastSample, 3, 6);
+  checkWindow(0, static_cast<int>(reference.shelves.front().items.size()) - 1);
   checkPosters({1, 2, 3});
   next = Find(canvas, "poster").at(0);
   send("Right");
@@ -575,15 +635,15 @@ void Exercise()
   Require(controller.Moving() && X(next) < 994.f && X(next) > 976.f - width &&
             X(last) == 64.f && Above(last, next) && X(ring) == 64.f,
           "Last to first did not slide left");
-  Require(run("Left", lastSample, 3, 5) == last, "Reversing across last lost foreground");
+  Require(run("Left", lastSample, 3, 6) == last, "Reversing across last lost foreground");
   Require(Find(canvas, "focus-ring").at(0) == ring, "Recreated focus at wrap");
   run("Return", lastSample, 0, 0);
   Require(Find(canvas, "focus-ring").empty(), "Shelf focus visible over detail");
-  Require(run("Escape", lastSample, 3, 5) == last, "Lost wrapped selection on return");
+  Require(run("Escape", lastSample, 3, 6) == last, "Lost wrapped selection on return");
   checkPosters({1, 2, 3});
-  run("Right", 1, 3, 5);
-  for(int id : {2, 3, 5, 0, 4, 6, 7}) run("Right", id, 3, 5);
-  run("Right", firstSample, 3, 5);
+  run("Right", 1, 3, 6);
+  for(int id : {2, 3, 5, 0, 4, 6, 7}) run("Right", id, 3, 6);
+  run("Right", firstSample, 3, 6);
   auto sweep = [&](const char* key, int count)
   {
     for(int i = 0; i < count; ++i)
@@ -591,33 +651,33 @@ void Exercise()
       send(key);
       frame();
       Require(Find(canvas, "selection").size() == 1 && Find(canvas, "poster").size() <= 4 &&
-                Find(canvas, "peek").size() == 5,
+                Find(canvas, "peek").size() == 6,
               "Long scroll retained offscreen cards");
     }
   };
-  sweep("Right", lastSample - firstSample);
-  run("", lastSample, 3, 5);
+  sweep("Right", static_cast<int>(reference.shelves[0].items.size()) * 8 - 9);
+  run("", lastSample, 3, 6);
   checkPosters({1, 2, 3});
   sweep("Right", 3);
-  run("", 3, 3, 5);
+  run("", 3, 3, 6);
   sweep("Left", 3);
-  run("", lastSample, 3, 5);
-  sweep("Left", lastSample - firstSample);
-  run("", firstSample, 3, 5);
-  run("Left", 7, 3, 5);
-  for(int id : {6, 4, 0, 5, 3, 2, 1}) run("Left", id, 3, 5);
+  run("", lastSample, 3, 6);
+  sweep("Left", static_cast<int>(reference.shelves[0].items.size()) * 8 - 9);
+  run("", firstSample, 3, 6);
+  run("Left", 7, 3, 6);
+  for(int id : {6, 4, 0, 5, 3, 2, 1}) run("Left", id, 3, 6);
   // Reverse beyond the start of an in-flight move.
   send("Right");
   frame();
   sweep("Left", 3);
-  run("", lastSample - 1, 3, 5);
+  run("", lastSample - 1, 3, 6);
   checkPosters({lastSample, 1, 2});
   sweep("Right", 2);
-  run("", 1, 3, 5);
-  std::cout << "PASS: 200 cards both ways, fixed focus, bounded views, wrap, repeats, reversals and detail return\n";
+  run("", 1, 3, 6);
+  std::cout << "PASS: repeated Home wraps both ways, fixed focus, bounded views, wrap, repeats, reversals and detail return\n";
   send("Down");
   frame();
-  run("Left", 10, 3, 6);
+  run("Left", reference.shelves[1].items.back(), 3, 6);
   auto watching = run("Right", 0, 3, 6);
   Require(Width(Find(watching, "progress").at(0)) > 465 && Width(Find(watching, "progress").at(0)) < 471, "Continue watching fraction");
   Require(Find(watching, "watch-position").size() == 1, "Missing progress caption");
@@ -627,15 +687,15 @@ void Exercise()
   { return Label::DownCast(Find(card, "rank-number").at(0)).GetText(); };
   auto checkRanking = [&](NetflixTv::Tab tab)
   {
-    const auto chart = reference.TopTen(tab);
+    const auto chart = reference.Chart(tab, true);
     for(size_t i = 0; i < chart.items.size(); ++i)
     {
       auto ranked = run(i ? "Right" : "Down", chart.items[i], 3, 6);
       Require(Find(ranked, "rank").size() == 1 && Find(ranked, "progress").empty(), "Top 10 rank or stale progress");
       Require(rank(ranked) == std::to_string(i + 1).c_str(), "Wrong number on ranked selection");
     }
-    Require(rank(Find(canvas, "poster").at(0)) == "1", "Missing first rank after tenth");
-    Require(rank(run("Right", chart.items.front(), 3, 6)) == "1" && rank(run("Left", chart.items.back(), 3, 6)) == "10", "Rank changed across wrap");
+    Require(rank(Find(canvas, "poster").at(0)) == "1", "Missing first rank after last");
+    Require(rank(run("Right", chart.items.front(), 3, 6)) == "1" && rank(run("Left", chart.items.back(), 3, 6)) == "20", "Rank changed across wrap");
   };
   checkRanking(NetflixTv::SERIES);
   for(int id : {7, 10, 8, 0, 11, 3, 6, 9}) run(id == 7 ? "Down" : "Right", id, 3, 6);
@@ -643,23 +703,19 @@ void Exercise()
   run("Return", lastSample, 0, 0);
   run("Escape", lastSample, 3, 6);
   checkRanking(NetflixTv::MOVIES);
-  run("Down", 10, 3, 6);
-  run("Down", 6, 3, 6);
-  run("Down", lastSample, 3, 0);
-  run("Up", 6, 3, 6);
-  run("Up", 10, 3, 6);
-  run("Up", reference.TopTen(NetflixTv::MOVIES).items.front(), 3, 6);
-  run("Up", 7, 3, 6);
-  run("Up", reference.TopTen(NetflixTv::SERIES).items.front(), 3, 6);
-  run("Up", 0, 3, 6);
-  run("Up", 1, 3, 5);
+  for(size_t r = 5; r < reference.shelves.size(); ++r)
+    run("Down", reference.shelves[r].items.front(), 3, r + 1 == reference.shelves.size() ? 0 : 6);
+  run("Down", reference.shelves.back().items.front(), 3, 0);
+  checkWindow(static_cast<int>(reference.shelves.size()) - 1, 0);
+  for(size_t r = reference.shelves.size() - 1; r > 0; --r)
+    run("Up", reference.shelves[r - 1].items.front(), 3, 6);
   for(int i = 0; i < 12; ++i)
   {
     send(i % 2 ? "Down" : "Up");
     frame();
     Require(Find(canvas, "selection").size() <= 2, "Vertical exit backlog");
   }
-  auto restored = run("", 1, 3, 5);
+  auto restored = run("", 1, 3, 6);
   Require(Width(restored) == 912 && X(restored) == 64, "Interrupted shelf transition");
   run("Up", 0, 0, 6);
   std::cout << "PASS: all home shelves and rapid vertical reversals\n";
@@ -669,11 +725,11 @@ void Exercise()
 #ifdef NETFLIX_TV_AUDIO
     const auto opened = AudioProbe::opened.load();
 #endif
-    auto card = run("Down", 1, 3, 5);
+    auto card = run("Down", 1, 3, 6);
     auto clip = ImageView::DownCast(Find(card, "preview").at(0));
     Test::EmitGlobalTimerSignal();
     Require(clip.GetResourceUrl().Empty(), "Started before delay");
-    card = run("Right", 2, 3, 5);
+    card = run("Right", 2, 3, 6);
     Require(!clip.GetParent(), "Old preview still attached");
     auto       now   = ImageView::DownCast(Find(card, "preview").at(0));
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(4);
@@ -707,12 +763,12 @@ void Exercise()
     Require(!pending.GetParent(), "Preview retained while hidden");
     window.VisibilityChangedSignal().Emit(window, true);
     pending = Find(card, "preview").at(0);
-    run("Escape", 2, 3, 5);
+    run("Escape", 2, 3, 6);
     Require(!pending.GetParent() && Find(card, "preview").empty(), "Menu failed to stop video");
     std::cout << "PASS: delayed MP4 texture, cancellation, focus loss, hide and menu stop\n";
     if(catalog.items[2].clip.empty())
     {
-      card               = run("Down", 2, 3, 5);
+      card               = run("Down", 2, 3, 6);
       auto       still   = ImageView::DownCast(card.GetChildAt(0));
       auto       movie   = ImageView::DownCast(Find(card, "preview").at(0));
       const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(10);

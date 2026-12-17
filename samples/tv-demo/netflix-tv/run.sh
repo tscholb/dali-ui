@@ -9,14 +9,18 @@ if [[ ${1:-} == --help ]]; then
 From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-demo/netflix-tv/run.sh --build       Build and open a 1920x1080 window
   ./samples/tv-demo/netflix-tv/run.sh --prepare --build --test   Restore all media and verify the app
+  ./samples/tv-demo/netflix-tv/run.sh --astc --build --test      Use the full local ASTC catalog
+  ./samples/tv-demo/netflix-tv/run.sh --prepare --astc --build  Restore media, encode ASTC and open
   ./samples/tv-demo/netflix-tv/run.sh --test        Check navigation without a display
   ./samples/tv-demo/netflix-tv/run.sh --mock        Check images and focus in a test window
   ./samples/tv-demo/netflix-tv/run.sh --image-audit  List attached artwork for each settled position
+  ./samples/tv-demo/netflix-tv/run.sh --image-log --build   Trace static image requests and bound textures
   NETFLIX_TV_ART selects generated sample artwork. Use off to compare with shared JPEGs.
   ./samples/tv-demo/netflix-tv/run.sh --build --tour   Run the remote demo, then stay interactive
   Press any key to take control. The tour uses a test clip for synthetic titles.
   Add --sample-video before --build to use the test clip on missing titles.
   NETFLIX_TV_MEDIA points to a local titles.tsv directory.
+  --astc selects pre-encoded textures on an ASTC-capable GPU. Omit for original images.
   <ID>.mp4 is a silent preview. <ID>-trailer.mp4 plays with audio when available.
   NETFLIX_TV_AUDIO=0 starts muted. Trailer audio uses libswresample and PulseAudio.
   NETFLIX_TV_AUTOPLAY=0 disables both card and detail previews.
@@ -31,11 +35,27 @@ HELP
   exit 0
 fi
 source "$here/../run-common.sh"
-if [[ ${1:-} == --prepare ]]; then
+prepare=0
+textures=()
+while [[ ${1:-} == --prepare || ${1:-} == --astc || ${1:-} == --image-log ]]; do
+  if [[ $1 == --astc ]]; then
+    export NETFLIX_TV_ASTC=1
+    textures=(--astc)
+  elif [[ $1 == --image-log ]]; then
+    export NETFLIX_TV_IMAGE_LOG=1
+  else
+    prepare=1
+  fi
   shift
+done
+if (( prepare || ${#textures[@]} )); then
   NETFLIX_TV_MEDIA=$("$here/download-media.py" --print-dir)
   export NETFLIX_TV_MEDIA
-  "$here/download-media.py"
+  if (( prepare )); then
+    "$here/download-media.py" "${textures[@]}" >&2
+  elif [[ ! -f "$NETFLIX_TV_MEDIA/.astc.sha256" ]]; then
+    "$here/download-media.py" --offline --astc >&2
+  fi
 fi
 if [[ ${1:-} == --sample-video ]]; then export NETFLIX_TV_SAMPLE_VIDEO=1; shift; fi
 rebuild=0

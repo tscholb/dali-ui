@@ -9,6 +9,7 @@ __pycache__/
 *.csv
 *.tsv
 *.webp
+*.astc
 *.mp4
 *.rpm
 *.tar.gz
