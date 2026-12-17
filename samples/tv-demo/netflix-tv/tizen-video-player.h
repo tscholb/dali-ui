@@ -2,13 +2,15 @@
 #pragma once
 
 #include <dali-ui-foundation/public-api/views/video/video-view.h>
+#include <dali/integration-api/debug.h>
 #include <dali/public-api/adaptor-framework/timer.h>
-#include <dali/public-api/adaptor-framework/video-source-descriptor.h>
+#include <dali/public-api/adaptor-framework/window.h>
 #include <player.h>
 #include <algorithm>
 #include <functional>
 #include <utility>
 #include "catalog.h"
+#include "mmplayer-source.h"
 
 namespace NetflixTv
 {
@@ -101,13 +103,21 @@ private:
 
   bool Open()
   {
+    // MMPlayer can bind the underlay display only while IDLE. Attach() has
+    // already added the view to the scene; SetSource must precede prepare.
+    if(underlay && !Dali::Window::Get(screen))
+    {
+      DALI_LOG_ERROR("[NetflixVideo] UNDERLAY requires a VideoView attached to a window\n");
+      return false;
+    }
     if(player_create(&player) || player_set_uri(player, file.c_str())) return false;
-    Dali::VideoSourceDescriptor source;
-    source.SetProviderId("tizen.mmplayer");
-    source.SetNativeSession(Dali::Any(static_cast<void*>(player)));
-    source.SetOwnership(Dali::VideoSourceOwnership::EXTERNAL);
-    source.SetRenderingMode(Dali::VideoRenderingMode::NATIVE_IMAGE);
-    if(!screen.SetSource(Dali::Ui::CreateVideoSource(source))) return false;
+    const char* mode = underlay ? "UNDERLAY" : "NATIVE_IMAGE";
+    if(!screen.SetSource(MakeMmPlayerSource(static_cast<void*>(player), underlay)))
+    {
+      DALI_LOG_ERROR("[NetflixVideo] SetSource failed mode=%s\n", mode);
+      return false;
+    }
+    DALI_LOG_RELEASE_INFO("[NetflixVideo] source mode=%s role=%s\n", mode, screen.GetName().CStr());
     // The DALi plugin registers its own completion callback. Poll state without
     // capturing the view in native callbacks that might outlive a focus change.
     preparing = player_prepare_async(player, [](void*) {}, nullptr) == PLAYER_ERROR_NONE;
@@ -159,6 +169,7 @@ private:
     return true;
   }
 
+  const bool                underlay{Enabled("NETFLIX_TV_UNDERLAY")};
   player_h                  player{};
   Dali::Ui::VideoView       screen;
   Dali::Timer               timer;

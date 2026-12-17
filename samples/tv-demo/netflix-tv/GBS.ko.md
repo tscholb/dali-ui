@@ -67,6 +67,24 @@ exe=/usr/apps/com.samsung.dali.netflix-tv/bin/netflix-tv.example
 "$exe" --high-res --astc --image-log
 ```
 
+## Tizen에서 영상 합성 방식과 FPS 비교하기
+
+같은 RPM에서 기본 `NATIVE_IMAGE`와 `--underlay`를 선택할 수 있습니다. 기본 모드에서는 DALi가 영상 프레임을 텍스처로 그립니다. `UNDERLAY`에서는 플랫폼이 UI 아래에 영상을 표시하고 `VideoView`가 해당 영역을 투명하게 만듭니다. 카드 미리보기, 상세 미리보기, 전체 화면 재생에 같은 옵션이 적용됩니다. 이미지 형식과 해상도는 별도로 선택합니다.
+
+TV 셸에서 아래 세 조건을 한 번에 하나씩 실행합니다. 각 실행을 종료하고 다음 조건을 시작하세요. 첫 두 조건은 같은 작품에서 같은 입력을 반복하고, 마지막 조건에서는 미리보기를 끈 채 같은 선반을 연속 스크롤합니다. 이미지 로그는 끄고 해상도와 이미지 옵션은 고정하세요.
+
+```sh
+exe=/usr/apps/com.samsung.dali.netflix-tv/bin/netflix-tv.example
+DALI_FPS_TRACKING=1 NETFLIX_TV_UNDERLAY=0 NETFLIX_TV_AUTOPLAY=1 "$exe"
+DALI_FPS_TRACKING=1 NETFLIX_TV_AUTOPLAY=1 "$exe" --underlay
+DALI_FPS_TRACKING=1 NETFLIX_TV_UNDERLAY=0 NETFLIX_TV_AUTOPLAY=0 "$exe"
+```
+
+- `NETFLIX_TV_UNDERLAY=1`은 `--underlay`와 같습니다. `--underlay --test`는 요청한 모드와 리소스를 확인합니다. 실제 영상 재생은 일반 실행에서 확인하세요. Ubuntu의 FFmpeg 경로에서는 이 옵션을 지원하지 않습니다.
+- `dlogutil`에서 `[NetflixVideo]`를 검색하면 소스에 요청한 모드와 `preview`, `detail-preview`, `trailer` 구간을 확인할 수 있습니다. 로그만으로 실제 합성 성공을 판단할 수 없습니다. 카드 모서리, 상세 버튼과 그라데이션, 일시 정지 후 복귀, 화면 이동 시 영상 잔상이 없는지 확인하세요.
+- `DALI_FPS_TRACKING=1`은 DALi의 업데이트 및 렌더 루프를 약 1초 간격으로 집계합니다. 영상 자체의 표시 FPS와 구분하세요. 특히 `UNDERLAY`에서 UI가 정지하면 영상 재생 중에도 DALi 프레임 수가 줄 수 있습니다. 같은 구간의 UI 프레임 간격과 영상 드롭 수를 함께 비교하세요.
+- 홈에서는 이동을 시작할 때 영상을 멈추고 포커스가 약 850ms 유지된 뒤 미리보기를 시작합니다. 미리보기를 꺼도 연속 스크롤이 60fps 대신 30fps에 고정된다면 `DALI_REFRESH_RATE=2` 또는 `DALI_MAXIMUM_RENDER_FRAME_RATE=30` 설정이 있는지 먼저 확인하세요.
+
 ## 패키지 확인
 
 ```sh

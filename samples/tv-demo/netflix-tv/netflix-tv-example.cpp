@@ -530,21 +530,30 @@ int DALI_EXPORT_API main(int argc, char** argv)
 {
   try
   {
-    // Encoding and wide image size can be selected independently.
+    bool tour = false;
+    bool test = false;
     while(argc > 1)
     {
       const std::string_view option(argv[1]);
       if(option == "--astc") setenv("NETFLIX_TV_ASTC", "1", 1);
       else if(option == "--high-res") setenv("NETFLIX_TV_HIGH_RES", "1", 1);
       else if(option == "--image-log") setenv("NETFLIX_TV_IMAGE_LOG", "1", 1);
+      else if(option == "--underlay") setenv("NETFLIX_TV_UNDERLAY", "1", 1);
+      else if(option == "--tour") tour = true;
+      else if(option == "--test") test = true;
       else break;
       std::move(argv + 2, argv + argc + 1, argv + 1);
       --argc;
     }
-    if(argc > 1 && std::string(argv[1]) == "--test")
+    const bool underlay = NetflixTv::Enabled("NETFLIX_TV_UNDERLAY");
+#ifndef NETFLIX_TV_TIZEN
+    if(underlay) throw std::runtime_error("--underlay requires a Tizen build with MMPlayer video enabled");
+#endif
+    if(test)
     {
       NetflixTv::Exercise();
 #ifdef NETFLIX_TV_TIZEN
+      std::cout << "MMPlayer rendering mode requested: " << (underlay ? "UNDERLAY" : "NATIVE_IMAGE") << '\n';
       const NetflixTv::Catalog catalog;
       if(catalog.local)
       {
@@ -561,12 +570,6 @@ int DALI_EXPORT_API main(int argc, char** argv)
       std::cout << "Video support disabled, stills only\n";
 #endif
       return 0;
-    }
-    const bool tour = argc > 1 && std::string(argv[1]) == "--tour";
-    if(tour)
-    {
-      std::move(argv + 2, argv + argc + 1, argv + 1);
-      --argc;
     }
     auto app = Dali::Application::New(&argc, &argv);
     Dali::Ui::UiConfig::New().Apply();

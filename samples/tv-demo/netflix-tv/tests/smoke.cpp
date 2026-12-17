@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <thread>
 #include "browse-view.h"
+#include "mmplayer-source.h"
 #ifdef NETFLIX_TV_AUDIO
 #include "audio-probe.h"
 #endif
@@ -91,6 +92,17 @@ void Exercise()
 {
   const NetflixTv::Catalog catalog;
   UiTestApplication        harness(1920, 1080);
+  // Only inspect the source descriptor. Never hand a fake session to a player.
+  int session = 0;
+  for(bool underlay : {false, true})
+  {
+    auto source = NetflixTv::MakeMmPlayerSource(&session, underlay);
+    Require(source && source.IsValid() && source.GetOwnership() == Dali::VideoSourceOwnership::EXTERNAL,
+            "MMPlayer source ownership");
+    Require(source.GetRenderingMode() == (underlay ? Dali::VideoRenderingMode::UNDERLAY : Dali::VideoRenderingMode::NATIVE_IMAGE),
+            "MMPlayer rendering mode");
+  }
+  std::cout << "PASS: external MMPlayer descriptors for NativeImage and underlay\n";
   auto                     window = harness.GetWindow();
   NetflixTv::BrowseView    controller;
   controller.Mount(window);

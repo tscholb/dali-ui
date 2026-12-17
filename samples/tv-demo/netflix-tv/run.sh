@@ -23,6 +23,7 @@ From the dali-ui repository root, after building the DALi 3 libraries
   NETFLIX_TV_MEDIA points to a local titles.tsv directory.
   Full catalog defaults to 957x504 WebP wides. --high-res selects the original 1279x585 wides.
   --astc selects compressed textures on an ASTC-capable GPU (8x8 wides or 6x6 with --high-res).
+  --underlay is available only on the installed Tizen MMPlayer binary. See GBS.ko.md.
   <ID>.mp4 is a silent preview. <ID>-trailer.mp4 plays with audio when available.
   NETFLIX_TV_AUDIO=0 starts muted. Trailer audio uses libswresample and PulseAudio.
   NETFLIX_TV_AUTOPLAY=0 disables both card and detail previews.
@@ -37,6 +38,10 @@ HELP
   exit 0
 fi
 source "$here/../run-common.sh"
+if [[ ${NETFLIX_TV_UNDERLAY:-0} == 1 || " $* " == *" --underlay "* ]]; then
+  echo 'Use --underlay on the Tizen MMPlayer binary. The desktop launcher uses FFmpeg.' >&2
+  exit 2
+fi
 prepare=0
 textures=()
 while [[ ${1:-} == --prepare || ${1:-} == --astc || ${1:-} == --image-log || ${1:-} == --high-res ]]; do
