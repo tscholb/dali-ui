@@ -29,9 +29,20 @@ int DALI_EXPORT_API main(int argc, char** argv)
         return 0;
       }
     }
+    bool memoryLog = false, keepTabs = false;
+    int  next = 1;
+    for(int i = 1; i < argc; ++i)
+    {
+      const std::string option = argv[i];
+      if(option == "--memory-log") memoryLog = true;
+      else if(option == "--keep-tabs") keepTabs = true;
+      else argv[next++] = argv[i];
+    }
+    argc = next;
+    argv[argc] = nullptr;
     Application application = Application::New(&argc, &argv);
     UiConfig::New().Apply();
-    TvHome::HomeController controller(library);
+    TvHome::HomeController controller(library, memoryLog, keepTabs);
     application.InitSignal().Connect(&controller, &TvHome::HomeController::Init);
     application.MainLoop();
     return controller.MeasurementOk() ? 0 : 1;

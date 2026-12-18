@@ -1,41 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <dali/integration-api/debug.h>
 #include <chrono>
 #include <iomanip>
 #include <memory>
 #include <set>
 #include "browse-view.h"
-#include "gpu-memory.h"
+#include "../gpu-memory.h"
+#include "../texture-memory.h"
 
 namespace NetflixTv
 {
-// Payload of level zero only. The driver can pad, convert or cache a texture.
-// Native video surfaces have their own layout, invisible to the scene graph.
-inline uint64_t PayloadBytes(Dali::Pixel::Format format, uint64_t width, uint64_t height)
-{
-  using namespace Dali::Pixel;
-  unsigned block = 0;
-  switch(format)
-  {
-    case COMPRESSED_RGBA_ASTC_4x4_KHR:
-    case COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR:
-      block = 4;
-      break;
-    case COMPRESSED_RGBA_ASTC_6x6_KHR:
-    case COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR:
-      block = 6;
-      break;
-    case COMPRESSED_RGBA_ASTC_8x8_KHR:
-    case COMPRESSED_SRGB8_ALPHA8_ASTC_8x8_KHR:
-      block = 8;
-      break;
-    default:
-      if(format == INVALID || IsCompressed(format)) return 0;
-      return width * height * GetBytesPerPixel(format);
-  }
-  return ((width + block - 1) / block) * ((height + block - 1) / block) * 16u;
-}
+namespace Gpu = TvDemo::Gpu;
+using TvDemo::PayloadBytes;
 
 struct SceneMemory
 {
@@ -43,7 +21,7 @@ struct SceneMemory
   unsigned              unknown{}, videoViews{}, pending{}, failed{};
   std::set<const void*> handles;
 
-  void Inspect(Actor actor)
+  void Inspect(Actor actor, TvDemo::TextureTracker* tracker = nullptr)
   {
     const auto name = actor.GetName();
     if(name == "preview" || name == "detail-preview" || name == "trailer")
@@ -58,28 +36,21 @@ struct SceneMemory
       pending += status == Ui::Visual::ResourceStatus::PREPARING;
       failed += status == Ui::Visual::ResourceStatus::FAILED;
     }
-    for(unsigned r = 0; r < actor.GetRendererCount(); ++r)
+    TvDemo::VisitTextures(actor, [&](Dali::Texture& texture)
     {
-      auto renderer = actor.GetRendererAt(r);
-      if(!renderer) continue;
-      auto textures = renderer.GetTextures();
-      if(!textures) continue;
-      for(unsigned i = 0; i < textures.GetTextureCount(); ++i)
-      {
-        auto texture = textures.GetTexture(i);
-        if(!texture || !handles.insert(texture.GetObjectPtr()).second) continue;
-        const auto bytes = PayloadBytes(texture.GetPixelFormat(), texture.GetWidth(), texture.GetHeight());
-        if(!bytes)
-          ++unknown;
-        else if(view)
-          image += bytes;
-        else if(Label::DownCast(actor))
-          text += bytes;
-        else
-          other += bytes;
-      }
-    }
-    for(unsigned i = 0; i < actor.GetChildCount(); ++i) Inspect(actor.GetChildAt(i));
+      if(!handles.insert(texture.GetObjectPtr()).second) return;
+      if(tracker) tracker->Observe(texture);
+      const auto bytes = PayloadBytes(texture.GetPixelFormat(), texture.GetWidth(), texture.GetHeight());
+      if(!bytes)
+        ++unknown;
+      else if(view)
+        image += bytes;
+      else if(Label::DownCast(actor))
+        text += bytes;
+      else
+        other += bytes;
+    });
+    for(unsigned i = 0; i < actor.GetChildCount(); ++i) Inspect(actor.GetChildAt(i), tracker);
   }
 };
 
@@ -102,6 +73,8 @@ public:
 
   void Mount(Window target)
   {
+    const bool logging = !view || Enabled("NETFLIX_TV_MEMORY_LOG") || Enabled("NETFLIX_TV_NO_IMAGE") || Enabled("NETFLIX_TV_NO_VIDEO");
+    if(logging) tracker.Start();
     window = target;
     if(view)
       view->Mount(target, app);
@@ -110,7 +83,7 @@ public:
       window.SetBackgroundColor(Vector4(0, 0, 0, 1));
       window.KeyEventSignal().Connect(this, &SampleSession::EmptyKey);
     }
-    if(!view || Enabled("NETFLIX_TV_MEMORY_LOG") || Enabled("NETFLIX_TV_NO_IMAGE") || Enabled("NETFLIX_TV_NO_VIDEO"))
+    if(logging)
     {
       start = Clock::now();
       timer = Timer::New(1000);
@@ -125,6 +98,7 @@ public:
     timer.Reset();
     DisconnectAll();
     if(view) view->Unmount();
+    tracker.Stop();
     window.Reset();
     app.Reset();
   }
@@ -137,6 +111,7 @@ private:
   Timer                       timer;
   Clock::time_point           start;
   unsigned                    sequence{};
+  TvDemo::TextureTracker      tracker;
 
   void EmptyKey(Window, KeyEvent event)
   {
@@ -148,7 +123,7 @@ private:
 
   static void Write(const std::string& line)
   {
-#ifdef NETFLIX_TV_TIZEN
+#ifdef TV_DEMO_TIZEN
     DALI_LOG_RELEASE_INFO("[NetflixMemory] %s\n", line.c_str());
 #else
     std::clog << "[NetflixMemory] " << line << '\n';
@@ -159,9 +134,10 @@ private:
   {
     const auto  now  = Clock::now();
     const auto  size = window.GetPositionSize();
-    const auto  gpu  = app ? Gpu::Sample() : Gpu::Counters{};
+    const auto  gpu  = app ? Gpu::Sample() : Gpu::Report{};
     SceneMemory scene;
-    scene.Inspect(window.GetRootLayer());
+    tracker.BeginSample();
+    scene.Inspect(window.GetRootLayer(), &tracker);
 
     std::ostringstream key;
     key << "sample=" << ++sequence;
@@ -178,17 +154,15 @@ private:
     line << " pending=" << scene.pending << " failed=" << scene.failed
          << " textures=" << scene.handles.size() << " unknown=" << scene.unknown
          << " image_est_B=" << scene.image << " text_est_B=" << scene.text << " other_est_B=" << scene.other
-         << " video_views=" << scene.videoViews << " gpu=" << (!app ? "mock" : gpu.empty() ? "unavailable"
-                                                                                           : "reported")
+         << " video_views=" << scene.videoViews << " gpu=" << (app ? gpu.Status() : "mock")
          << " probe_us=" << std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - now).count();
     Write(line.str());
-    for(const auto& metric : gpu)
-    {
-      std::ostringstream counter;
-      counter << key.str() << " counter=" << metric.first << " bytes=" << metric.second
-              << " MiB=" << std::fixed << std::setprecision(3) << (metric.second / 1048576.0);
-      Write(counter.str());
-    }
+    gpu.Print(key.str(), Write);
+    std::ostringstream textures;
+    textures << key.str();
+    tracker.Read().Log(textures);
+    Write(textures.str());
+    tracker.ResetPeak();
     return true;
   }
 

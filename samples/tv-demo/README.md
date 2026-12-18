@@ -25,6 +25,44 @@ cmake -S samples -B build/tv-demo -DDALI_UI_SAMPLE_LIST=tv-demo -DCMAKE_BUILD_TY
 cmake --build build/tv-demo -j4
 ```
 
+## GPU와 텍스처 측정
+
+같은 화면에서 이미지 설정 한 가지만 바꾸고 매번 새 프로세스로 실행합니다.
+
+```bash
+./samples/tv-demo/tv-home/run.sh --build --memory-log
+./samples/tv-demo/netflix-tv/run.sh --build --no-video
+```
+
+실행 파일에도 첫 인자로 `--memory-log`를 전달할 수 있습니다. TV는 `dlogutil`에서 `[HomeMemory]` 또는 `[NetflixMemory]`를 찾습니다. 같은 `pid`, `sample` 줄을 묶어 보세요. [Home의 고정 경로](tv-home/README.md)와 [Netflix의 이미지·영상 분리 조건](netflix-tv/GBS.ko.md#앱-안에서-gpu-메모리-비교하기)도 같은 계측을 사용합니다.
+
+### GPU 조회
+
+`gpu=reported`이면 같은 카운터끼리 비교합니다. 클라이언트나 영역별 값은 중복될 수 있습니다. `gpu=mock`은 드라이버 조회를 건너뜁니다. `gpu=unavailable`은 지원하는 수치를 얻지 못했다는 뜻입니다. 0바이트로 처리하지 마세요. 원인은 별도 줄의 `mali0`, `mali`, `drm`에서 확인합니다. 데스크톱 Linux 64비트에서는 `nvml`도 확인합니다.
+
+| 값 | 해석 |
+| --- | --- |
+| `missing`, `denied`, `read_error` | 각각 경로 없음, 앱 접근 거부, 기타 읽기 오류입니다. |
+| `unsupported_format`, `pid_absent` | 지원하지 않는 표 형식·단위이거나, 인식한 표에 현재 프로세스가 없습니다. |
+| `no_drm_info`, `no_counters` | 확인한 파일에 DRM 정보가 없거나, 드라이버는 보이지만 지원하는 메모리 항목이 없습니다. |
+
+앱 권한이나 커널 설정을 변경하지 않습니다. 동일한 경로를 셸에서 읽을 수 있어도 앱의 권한과 다를 수 있습니다.
+
+### 텍스처 추적
+
+- **기존 Core**에서 `tex_mode=observed`는 씬에서 확인한 텍스처를 약한 참조로 추적합니다. 화면에서 사라져도 객체가 살아 있으면 유지합니다. 표본 사이에서 생겼다가 소멸한 객체는 놓칠 수 있습니다. Netflix의 영상 뷰는 순회에서 제외합니다.
+- **이벤트 지원 Core**에서는 `dali/integration-api/texture-lifecycle-observer.h`와 해당 라이브러리를 함께 빌드·설치하고 두 앱을 새 빌드 폴더에서 다시 빌드합니다. `tex_mode=events`는 등록 이후 같은 DALi 이벤트 스레드에서 생성된 객체를 추적합니다. 업로드 요청이 들어올 때마다 같은 텍스처의 전체 크기를 다시 더하지 않습니다. 다른 관찰자가 이미 등록돼 있으면 `observed`로 동작합니다. SDK에만 새 헤더가 있고 대상 기기는 기존 Core라면 앱 CMake에 `-DTV_DEMO_STOCK_CORE=ON`을 지정하세요.
+- `DALI_GPU_MEMORY_PROFILE_ENABLED`는 별도의 상세 프로파일러입니다. 이 측정에는 필요하지 않습니다. 경로가 포함될 수 있는 상세 출력은 로컬에서만 다룹니다.
+
+| 공통 항목 | 해석 |
+| --- | --- |
+| `tex_live_B`, `tex_peak_B` | 현재 살아 있는 추적 객체의 기본 레벨 추정 바이트와 직전 출력부터 이번 출력까지의 최대치입니다. 구간 시작 시의 값도 포함합니다. |
+| `tex_seen`, `tex_released` | 누적 생성·소멸 수입니다. `observed`에서는 최초 관찰과 소멸 확인을 셉니다. |
+| `tex_uploads` | 부분 업로드를 포함해 Core가 큐에 넣은 누적 요청 수입니다. GPU 완료 횟수와 다릅니다. 관찰할 수 없으면 로그에 `na`, CSV에 `-1`을 씁니다. |
+| `tex_unknown` | 현재 크기를 계산할 수 없어 바이트 집계에서 제외한 객체 수입니다. |
+
+포맷과 크기로 추정하며 ASTC 4×4, 6×6, 8×8은 블록 단위로 올림합니다. 영상 표면, 밉맵, 드라이버 정렬·캐시, 실제 할당 및 반환 시점은 보장할 수 없습니다. `tex_live_B`에 기존 씬 추정치나 GPU 카운터를 더하지 마세요. 계측이 켜지면 표본 수집 비용이 생깁니다. 프레임 성능은 별도로 측정하세요.
+
 ## Netflix TV 조작
 
 ### 미디어 한 번에 준비하기

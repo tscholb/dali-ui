@@ -10,13 +10,16 @@ From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-demo/tv-home/run.sh --build                  Build and open a 1920x1080 window
   ./samples/tv-demo/tv-home/run.sh --width 1280 --height 720
   ./samples/tv-demo/tv-home/run.sh --compare                Run two tours and log CSV files
+  ./samples/tv-demo/tv-home/run.sh --memory-log          Log GPU and texture diagnostics
   ./samples/tv-demo/tv-home/run.sh --test                   Model checks without a display
   ./samples/tv-demo/tv-home/run.sh --audit decode.csv       Decode the active catalog
   ./samples/tv-demo/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
-  ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd]  Baseline route, window or mock, 1080p or 2160p
+  ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd] [--immediate] [--tabs] [--keep-tabs]  Baseline route, window or mock, 1080p or 2160p
         TV_HOME_RESULTS selects a directory for the new per-run folder outside the checkout.
   ./samples/tv-demo/tv-home/run.sh --scene live.tsv Up Up Right Right Return
 Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
+        V keep visited tab views attached but hidden (--keep-tabs at startup)
+        --measure --tabs runs two round trips across all six tabs
         E fit unshared guide previews only (D takes priority)
         T toggle motion   R release old rows immediately or after scrolling
         Up twice for tabs   P preload   B tour   Home reset   Q quit   F1 guide
@@ -44,15 +47,23 @@ export DALI_ENABLE_DECODE_JPEG_TO_YUV_420=${DALI_ENABLE_DECODE_JPEG_TO_YUV_420:-
 export DALI_ENABLE_DECODE_JPEG_TO_YUV_444=${DALI_ENABLE_DECODE_JPEG_TO_YUV_444:-0}
 rebuild=0
 if [[ ${1:-} == --build ]]; then rebuild=1; shift; fi
+while [[ ${1:-} == --memory-log || ${1:-} == --keep-tabs ]]; do
+  if [[ $1 == --memory-log ]]; then export TV_HOME_MEMORY_LOG=1; else export TV_HOME_KEEP_TABS=1; fi
+  shift
+done
 if [[ ${1:-} == --measure ]]; then
   shift
   width=1920
+  export TV_HOME_MEASURE_IMMEDIATE=0 TV_HOME_MEASURE_TABS=0
   runtime=window
   for option in "$@"; do
     case "$option" in
       --mock) runtime=mock ;;
       --uhd) width=3840 ;;
-      *) echo 'Use --measure [--mock] [--uhd]' >&2; exit 2 ;;
+      --immediate) export TV_HOME_MEASURE_IMMEDIATE=1 ;;
+      --tabs) export TV_HOME_MEASURE_TABS=1 ;;
+      --keep-tabs) export TV_HOME_KEEP_TABS=1 ;;
+      *) echo 'Use --measure [--mock] [--uhd] [--immediate] [--tabs] [--keep-tabs]' >&2; exit 2 ;;
     esac
   done
   if [[ $runtime == mock ]]; then

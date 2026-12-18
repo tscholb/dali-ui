@@ -60,7 +60,8 @@ int main(int argc, char** argv)
     }
     std::ofstream log(argc > 1 ? argv[1] : "tv-home-mock.csv");
     if(!log) throw std::runtime_error("CSV open failed");
-    log << "step,key,ready,views,texture_handles,pixel_mib,peak_pixel_mib,peak_retiring,prefetched,failed,frames,ready_observed_ms,covered_images,front_mib,covered_mib,shared_mib,prefetch_mib,retiring_mib,all_mib,rss_mib,vm_hwm_mib\n"
+    log << "step,key,ready,views,texture_handles,pixel_mib,peak_pixel_mib,peak_retiring,prefetched,failed,frames,ready_observed_ms,covered_images,front_mib,covered_mib,shared_mib,prefetch_mib,retiring_mib,all_mib,rss_mib,vm_hwm_mib"
+        << TvHome::tabColumns << '\n'
         << std::fixed << std::setprecision(6);
     auto run = [&](std::string key, std::function<void(int, const TvHome::Stats&)> inspect = {})
     {
@@ -89,8 +90,10 @@ int main(int argc, char** argv)
       log << step++ << ',' << key << ',' << t.ready << ',' << t.total << ',' << t.textures << ',' << t.pixelMiB
           << ',' << peak << ',' << retiring << ',' << t.prefetched << ',' << t.failed << ',' << frames << ',' << readyMs
           << ',' << t.coveredImages << ',' << t.frontMiB << ',' << t.coveredMiB << ',' << t.sharedMiB << ',' << t.prefetchMiB
-          << ',' << t.retiringMiB << ',' << t.loadAllMiB << ',' << t.rssMiB << ',' << t.hwmMiB << std::endl;
-      if(std::abs(t.pixelMiB - (t.frontMiB + t.coveredMiB + t.sharedMiB + t.prefetchMiB + t.retiringMiB + t.loadAllMiB)) > 1e-6)
+          << ',' << t.retiringMiB << ',' << t.loadAllMiB << ',' << t.rssMiB << ',' << t.hwmMiB;
+      TvHome::writeTabStats(log, t);
+      log << std::endl;
+      if(std::abs(t.pixelMiB - (t.frontMiB + t.coveredMiB + t.sharedMiB + t.prefetchMiB + t.retiringMiB + t.loadAllMiB + t.hiddenTabMiB)) > 1e-6)
         throw std::runtime_error("Texture accounting mismatch");
       if(!t.total || t.pending || t.failed || t.retiring || controller.IsTransitioning()) throw std::runtime_error("Unready images at key " + key);
       return t;
@@ -124,6 +127,66 @@ int main(int argc, char** argv)
     };
     auto zoom = [](Dali::Actor actor)
     { return actor.GetCurrentProperty<Dali::Vector3>(Dali::Actor::Property::SCALE).x; };
+    {
+      if(!raster.keepTabs) run("v");
+      auto card = homeActor("card0.0");
+      auto banner = homeActor("banner");
+      auto texture = [](Dali::Actor actor)
+      {
+        Dali::Texture first;
+        TvDemo::VisitTextures(actor, [&](Dali::Texture& t) { if(!first) first = t; });
+        return first;
+      };
+      auto original = texture(card);
+      if(!original) throw std::runtime_error("No initial card texture");
+      Dali::WeakHandle<Dali::Texture> weak(original);
+      original.Reset();
+      run("Up");
+      run("Up");
+      const auto art = run("Right");
+      if(!art.keepTabs || art.hiddenTabs != 1 || !art.hiddenViews || art.reusedTabViews ||
+         card.IsVisible() || banner.IsVisible() || !card.GetParent() || !banner.GetParent() ||
+         !weak.GetHandle() || texture(card) != weak.GetHandle())
+        throw std::runtime_error("Leaving home did not keep the original hidden views and texture");
+      auto hiddenCount = [&]
+      {
+        int count = 0;
+        for(unsigned i = offset; i < root.GetChildCount(); ++i)
+          if(!root.GetChildAt(i).IsVisible()) ++count;
+        return count;
+      };
+      if(hiddenCount() != art.hiddenViews) throw std::runtime_error("Hidden tab leaked visible actors");
+      auto homeAgain = run("Left");
+      if(!card.IsVisible() || !banner.IsVisible() || texture(card) != weak.GetHandle() ||
+         homeAgain.reusedTabViews != size_t(art.hiddenViews) || homeAgain.total != raster.total)
+        throw std::runtime_error("Returning home did not reuse the original tab");
+      unsigned mounted = 0;
+      for(int pass = 0; pass < 2; ++pass)
+      {
+        for(int i = 1; i < TvHome::SectionCount; ++i) run("Right");
+        for(int i = 1; i < TvHome::SectionCount; ++i) homeAgain = run("Left");
+        if(homeAgain.hiddenTabs != TvHome::SectionCount - 1 || hiddenCount() != homeAgain.hiddenViews ||
+           (pass && mounted != root.GetChildCount()) || texture(card) != weak.GetHandle())
+          throw std::runtime_error("Repeated tab sweep changed the retained set");
+        mounted = root.GetChildCount();
+      }
+      for(auto key : {"Right", "Right", "Left", "Left"}) send(key);
+      run("Home");
+      if(!card.IsVisible() || zoom(card) <= 1.f || card.GetCurrentProperty<float>(Dali::Actor::Property::OPACITY) != 1.f)
+        throw std::runtime_error("Stale transform after rapid tab reversal");
+      const auto cleared = run("v");
+      if(cleared.keepTabs || cleared.hiddenTabs || cleared.hiddenViews || cleared.hiddenTabMiB ||
+         root.GetChildCount() != offset + expected.size() || card != homeActor("card0.0") ||
+         std::abs(cleared.pixelMiB - raster.pixelMiB) > .01)
+        throw std::runtime_error("Disabling retention did not release inactive tabs");
+      for(auto key : {"Up", "Up", "Right"}) run(key);
+      if(card.GetParent()) throw std::runtime_error("Default policy retained previous tab");
+      run("v");
+      run("Left");
+      if(run("d").hiddenViews) throw std::runtime_error("Decode policy kept old tab views");
+      for(auto key : {"d", "v", "Home"}) run(key);
+      std::cout << "PASS: six-tab retention, visibility, texture reuse and release\n";
+    }
     {
       auto        first    = homeActor("card0.0");
       auto        second   = homeActor("card0.1");

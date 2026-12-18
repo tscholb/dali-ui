@@ -5,6 +5,8 @@
 #include <unordered_map>
 #include "home-model.h"
 
+namespace TvDemo { struct TextureStats; }
+
 namespace TvHome
 {
 // A texture handle may occur in several layers, or several times in one layer.
@@ -15,6 +17,7 @@ enum class Layer
   Prefetch,
   Retiring,
   LoadAll,
+  HiddenTab,
   Shared
 };
 class TextureBudget
@@ -33,6 +36,8 @@ private:
 };
 
 void readProcessMemory(Stats& out);
+void writeTabStats(std::ostream& out, const Stats& stats);
+inline constexpr char tabColumns[] = ",keep_tabs,hidden_tabs,hidden_views,hidden_tab_mib,reused_tab_views";
 
 class Measurement
 {
@@ -44,14 +49,15 @@ public:
     Done,
     Error
   };
-  void start(const char* path, bool mock);
+  void start(const char* path, bool mock, bool tabTour);
   bool active() const
   {
     return output.is_open();
   }
+  void beginStep() { begin = Clock::now(); }
   const char* key() const;
   const char* marker() const;
-  Result      sample(const Stats& s, bool moving, int width, int height, bool matched);
+  Result      sample(const Stats& s, bool moving, int width, int height, bool matched, const TvDemo::TextureStats& textures, bool immediate);
 
 private:
   using Clock = std::chrono::steady_clock;
@@ -59,6 +65,7 @@ private:
   Clock::time_point begin;
   size_t            step    = 0;
   bool              mock    = false;
+  bool              tabTour = false;
   unsigned          samples = 0, stable = 0;
   double            readyMs = -1., peak = 0., peakRss = -1.;
 };

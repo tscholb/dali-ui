@@ -30,7 +30,7 @@ trap 'rm -rf -- "$stage"' EXIT
 "$here/download-media.py" "${offline[@]}" "${base_only[@]}" "${textures[@]}" --stage "$stage/private-media"
 mkdir -p "$stage/$app" "$stage/samples/tv-demo/tv-home" "$stage/samples/video-view/res" "$stage/packaging"
 cp "$here/../../common.cmake" "$stage/samples/"
-cp "$here/../search-keyboard.h" "$stage/samples/tv-demo/"
+cp "$here/../"{search-keyboard.h,gpu-memory.h,texture-memory.h,memory.cmake} "$stage/samples/tv-demo/"
 cp -R "$here/../tv-home/res" "$stage/samples/tv-demo/tv-home/"
 cp "$here/../../video-view/res/"{dali-icon.png,video-02.mp4} "$stage/samples/video-view/res/"
 cp "$here/"{CMakeLists.txt,*.h,netflix-tv-example.cpp,com.samsung.dali.netflix-tv.xml,com.samsung.dali.netflix-tv.manifest} "$stage/$app/"

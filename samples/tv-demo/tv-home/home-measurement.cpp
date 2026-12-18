@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "home-measurement.h"
+#include "../texture-memory.h"
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
@@ -17,7 +18,7 @@ struct Step
   const char* point;
   const char* marker = nullptr;
 };
-constexpr Step route[] = {
+constexpr Step mainRoute[] = {
   {"Home", "home", "banner"},
   {"F3", "guide", "guideBase"},
   {"Down", "guide_next"},
@@ -83,6 +84,33 @@ constexpr Step route[] = {
   {"Escape", "final_home", "banner"},
 };
 
+// Two passes expose both the cost of first visits and any growth on reuse.
+constexpr Step tabRoute[] = {
+  {"Home", "home", "banner"},
+  {"Up", "banner"},
+  {"Up", "tabs", "promptBrand"},
+  {"Right", "art", "artTitle"},
+  {"Right", "live", "guideNote"},
+  {"Right", "game", "gameTint"},
+  {"Right", "daily", "promoPhoto"},
+  {"Right", "apps", "storeHero"},
+  {"Left", "daily_back", "promoPhoto"},
+  {"Left", "game_back", "gameTint"},
+  {"Left", "live_back", "guideNote"},
+  {"Left", "art_back", "artTitle"},
+  {"Left", "home_back", "promptBrand"},
+  {"Right", "art_again", "artTitle"},
+  {"Right", "live_again", "guideNote"},
+  {"Right", "game_again", "gameTint"},
+  {"Right", "daily_again", "promoPhoto"},
+  {"Right", "apps_again", "storeHero"},
+  {"Left", "daily_return", "promoPhoto"},
+  {"Left", "game_return", "gameTint"},
+  {"Left", "live_return", "guideNote"},
+  {"Left", "art_return", "artTitle"},
+  {"Left", "final_home", "promptBrand"},
+};
+
 double field(const string& line)
 {
   std::istringstream input(line);
@@ -146,6 +174,9 @@ void TextureBudget::summarize(Stats& out) const
       case Layer::LoadAll:
         out.loadAllMiB += mib;
         break;
+      case Layer::HiddenTab:
+        out.hiddenTabMiB += mib;
+        break;
       case Layer::Shared:
         out.sharedMiB += mib;
         break;
@@ -153,30 +184,38 @@ void TextureBudget::summarize(Stats& out) const
   }
 }
 
-void Measurement::start(const char* path, bool isMock)
+void writeTabStats(std::ostream& out, const Stats& stats)
+{
+  out << ',' << stats.keepTabs << ',' << stats.hiddenTabs << ',' << stats.hiddenViews
+      << ',' << stats.hiddenTabMiB << ',' << stats.reusedTabViews;
+}
+
+void Measurement::start(const char* path, bool isMock, bool tabs)
 {
   mock = isMock;
+  tabTour = tabs;
   output.open(path);
   if(!output) throw std::runtime_error("Cannot open measurement CSV");
   output << "runtime,width,height,step,checkpoint,key,status,samples,elapsed_ms,ready_observed_ms,"
             "ready,views,pending,failed,covered_images,prefetched,retiring,texture_handles,"
             "pixel_mib,peak_pixel_mib,front_mib,covered_mib,shared_mib,prefetch_mib,retiring_mib,all_mib,"
-            "rss_mib,peak_rss_mib,vm_hwm_mib,pss_mib\n"
+            "rss_mib,peak_rss_mib,vm_hwm_mib,pss_mib,release,tex_mode,tex_live_B,tex_peak_B,tex_unknown,tex_seen,tex_released,tex_uploads"
+         << tabColumns << '\n'
          << std::fixed << std::setprecision(6);
   begin = Clock::now();
 }
 
 const char* Measurement::key() const
 {
-  return route[step].key;
+  return (tabTour ? tabRoute : mainRoute)[step].key;
 }
 
 const char* Measurement::marker() const
 {
-  return route[step].marker;
+  return (tabTour ? tabRoute : mainRoute)[step].marker;
 }
 
-Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, int height, bool matched)
+Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, int height, bool matched, const TvDemo::TextureStats& textures, bool immediate)
 {
   const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
   ++samples;
@@ -191,18 +230,23 @@ Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, 
   const char* status = settled ? "settled" : "timeout";
   if(!matched) status = "wrong_screen";
   if(s.failed) status = "failed";
+  const auto& current = (tabTour ? tabRoute : mainRoute)[step];
   output << (mock ? "mock" : "window") << ',' << width << ',' << height << ',' << step
-         << ',' << route[step].point << ',' << key() << ',' << status << ',' << samples << ',' << ms << ',' << readyMs
+         << ',' << current.point << ',' << current.key << ',' << status << ',' << samples << ',' << ms << ',' << readyMs
          << ',' << s.ready << ',' << s.total << ',' << s.pending << ',' << s.failed << ',' << s.coveredImages
          << ',' << s.prefetched << ',' << s.retiring << ',' << s.textures << ',' << s.pixelMiB << ',' << peak
          << ',' << s.frontMiB << ',' << s.coveredMiB << ',' << s.sharedMiB << ',' << s.prefetchMiB << ',' << s.retiringMiB
-         << ',' << s.loadAllMiB << ',' << s.rssMiB << ',' << peakRss << ',' << s.hwmMiB << ',' << pssMiB() << std::endl;
+         << ',' << s.loadAllMiB << ',' << s.rssMiB << ',' << peakRss << ',' << s.hwmMiB << ',' << pssMiB()
+         << ',' << (immediate ? "immediate" : "after_scroll");
+  textures.Csv(output);
+  writeTabStats(output, s);
+  output << std::endl;
   if(!output || !settled || s.failed || !matched)
   {
-    std::cerr << "Measurement failed at " << route[step].point << ": " << (output ? status : "write error") << '\n';
+    std::cerr << "Measurement failed at " << current.point << ": " << (output ? status : "write error") << '\n';
     return Result::Error;
   }
-  if(++step == std::size(route))
+  if(++step == (tabTour ? std::size(tabRoute) : std::size(mainRoute)))
   {
     std::cout << "PASS: " << step << " measured checkpoints (" << (mock ? "mock" : "window") << ")\n";
     return Result::Done;
@@ -210,7 +254,6 @@ Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, 
   readyMs = peakRss = -1.;
   peak              = 0.;
   stable = samples = 0;
-  begin            = Clock::now();
   return Result::Next;
 }
 } // namespace TvHome

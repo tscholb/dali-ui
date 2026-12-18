@@ -340,7 +340,7 @@ void Screen::detail()
 
 void Screen::diagnostics(const Stats& stats)
 {
-  box("stats", 1290, 129, 584, 578, 0x101925, 23, .98f);
+  box("stats", 1290, 129, 584, 644, 0x101925, 23, .98f);
   text("statsHeader", 1320, 145, 380, 50, "이미지 메모리", 29, white, true);
   text("statsHelp", 1700, 145, 154, 50, "F1  도움말", 20, quiet, false, true);
   text("bytes", 1320, 198, 530, 42, "텍스처 픽셀     " + dec(stats.pixelMiB) + " MiB", 26, blue, true);
@@ -359,7 +359,9 @@ void Screen::diagnostics(const Stats& stats)
   box("layerRule", 1320, 539, 520, 1, 0x43506a);
   text("layerFront", 1320, 550, 532, 36, "앞 화면 전용   " + dec(stats.frontMiB) + "    영역 간 공유   " + dec(stats.sharedMiB) + " MiB", 21);
   text("layerCovered", 1320, 589, 532, 36, "가려진 이미지   " + to_string(stats.coveredImages) + "개    배경 전용   " + dec(stats.coveredMiB) + " MiB", 21, blue, true);
-  text("scope", 1320, 646, 532, 36, "텍스처는 연결된 픽셀 추정치입니다. GPU 실측 제외", 19, quiet);
+  text("keepTabs", 1320, 628, 532, 36, string("V  방문한 탭의 행 유지   ") + (m.keepTabs ? "켬" : "끔") + "      숨긴 탭   " + to_string(stats.hiddenTabs), 21, white, true);
+  text("hiddenTabs", 1320, 667, 532, 36, "숨긴 탭 전용   " + dec(stats.hiddenTabMiB) + " MiB     재사용   " + to_string(stats.reusedTabViews) + "회", 21, blue, true);
+  text("scope", 1320, 716, 532, 36, "텍스처는 연결된 픽셀 추정치입니다. GPU 실측 제외", 19, quiet);
 }
 
 void Screen::guide()
@@ -395,7 +397,7 @@ void Screen::guide()
 
   box("helpMetrics", 206, 674, 1508, 278, 0x19283b, 21);
   text("helpRead", 242, 694, 1420, 52, "메모리 비교 방법", 28, blue, true);
-  text("helpMotion", 770, 694, 910, 52, "T   모션 켜기·끄기       R   화면 밖 행 즉시 해제·전환 후 해제", 23, white, true);
+  text("helpMotion", 626, 694, 1050, 52, "T   모션 전환      R   행 해제 시점      V   방문한 탭의 행 유지", 23, white, true);
   text("helpTip", 242, 750, 1420, 43, "M을 켜고 준비 수가 전체와 같아지면 G를 눌러 같은 화면에서 텍스처 픽셀 값을 비교하세요.", 25, white, true);
   auto metric = [&](string id, float y, string name, string meaning)
   {
@@ -439,6 +441,7 @@ Scene Model::scene(const Stats& stats, float scale) const
     if(help) s.guide();
     return std::move(s.elements);
   }
+  const auto contentStart = s.elements.size();
   if(editing)
     s.appEditor();
   else if(row == MediaOptions)
@@ -478,6 +481,9 @@ Scene Model::scene(const Stats& stats, float scale) const
   }
   else
     s.hub();
+  // The base, preloads, navigation and overlays have independent lifetimes.
+  if(!editing)
+    for(size_t i = contentStart; i < s.elements.size(); ++i) s.elements[i].tabContent = true;
   if(!editing && !compact && !strip && row != GameOptions && row != MediaOptions && !(tab == Apps && (row == Shortcuts || row >= FirstShelf))) s.navigation();
   if(settings.values[1] < 16)
     s.box("dimmer", 0, 0, 1920, 1080, 0, 0, (16 - settings.values[1]) * .045f);

@@ -217,7 +217,7 @@ void checkMediaFlows(const Library& lib)
 void checkTvControls(const Library& lib)
 {
   // An object shared between a covered row and the front must not count twice.
-  int handles[3]{};
+  int handles[4]{};
   TextureBudget budget;
   budget.add(handles, 1048576, Layer::Front);
   budget.add(handles, 1048576, Layer::Covered);
@@ -225,10 +225,13 @@ void checkTvControls(const Library& lib)
   budget.add(handles + 1, 524288, Layer::Covered);
   budget.add(handles + 1, 524288, Layer::Covered);
   budget.add(handles + 2, 262144, Layer::Retiring);
+  budget.add(handles, 1048576, Layer::HiddenTab);
+  budget.add(handles + 3, 131072, Layer::HiddenTab);
+  budget.add(handles + 3, 131072, Layer::HiddenTab);
   Stats s;
   budget.summarize(s);
-  require(s.textures == 3 && s.sharedMiB == 1. && s.frontMiB == 0 && s.coveredMiB == .5 &&
-          s.retiringMiB == .25 && s.pixelMiB == 1.75, "texture handle classification");
+  require(s.textures == 4 && s.sharedMiB == 1. && s.frontMiB == 0 && s.coveredMiB == .5 &&
+          s.retiringMiB == .25 && s.hiddenTabMiB == .125 && s.pixelMiB == 1.875, "texture handle classification");
 
   Model m(lib);
   auto keys = checkedKeys(m, lib);
@@ -299,7 +302,13 @@ void exercise(const Library& lib)
       if(e.key == key) return e;
     throw std::runtime_error("missing node " + key);
   };
-  navigate({"d"});
+  require(!m.keepTabs && node("card0.0").tabContent && node("banner").tabContent &&
+          !node("navBar").tabContent && !node("base").tabContent, "tab retention scope");
+  navigate({"v", "Up", "Up", "Right", "F1"});
+  require(m.keepTabs && node("work0").tabContent && !node("helpPanel").tabContent, "art retention scope");
+  navigate({"v", "Escape", "Home"});
+  require(m.keepTabs, "help or home reset the tab option");
+  navigate({"v", "d"});
   const auto focused = node("card0.0");
   navigate({"t"});
   const auto plain = node("card0.0");
@@ -381,8 +390,8 @@ void exercise(const Library& lib)
   require(m.panel == Panel::Search && m.options().size() > lib.titles.size(), "search");
   navigate({"Return", "Down", "Down", "Return"});
   require(m.search.query() == "가" && m.search.matches("가을의 온도"), "Hangul keyboard");
-  navigate({"BackSpace", "BackSpace", "b", "p", "q", "t", "r", "e"});
-  require(m.search.query() == "bpqtre" && !m.fitGuide && !m.preload && m.motion && !m.immediate, "search shortcut conflict");
+  navigate({"BackSpace", "BackSpace", "b", "p", "q", "t", "r", "e", "v"});
+  require(m.search.query() == "bpqtrev" && !m.keepTabs && !m.fitGuide && !m.preload && m.motion && !m.immediate, "search shortcut conflict");
   navigate({"Delete", "F2", "Return"});
   require(m.dialog >= 0, "search result");
   navigate({"Escape", "Escape", "Escape", "Right", "Return", "Right", "Return"});

@@ -96,6 +96,24 @@ void TestCounters()
   Require(PayloadBytes(Pixel::COMPRESSED_RGBA_ASTC_4x4_KHR, 5, 7) == 64, "4x4 ASTC edge");
   Require(PayloadBytes(Pixel::RGB888, 300, 420) == 378000, "RGB888 poster");
   Gpu::Counters counters;
+  using Status = Gpu::Result;
+  Require(Gpu::Failure(EACCES) == Status::Denied && Gpu::Failure(EPERM) == Status::Denied &&
+          Gpu::Failure(ENOENT) == Status::Missing && Gpu::Failure(EIO) == Status::ReadError, "GPU access diagnostics");
+  std::istringstream other("pos: 0\n"), engine("drm-driver: test\ndrm-engine-render: 15 ns\n");
+  Require(Gpu::ReadDrm(other, "1", counters) == Status::NoDrmInfo &&
+          Gpu::ReadDrm(engine, "2", counters) == Status::NoCounters, "Missing DRM statistics");
+  for(const char* invalid : {"-1 KiB", "1 blocks", "18446744073709551615 MiB", "12 MiB trailing"})
+  {
+    std::istringstream bad(std::string("drm-driver: test\ndrm-total-vram: ") + invalid);
+    Require(Gpu::ReadDrm(bad, "4", counters) == Status::Unsupported && counters.empty(), "Malformed DRM metric");
+  }
+  std::istringstream zero("drm-driver: test\ndrm-resident-vram: 0 KiB\n");
+  Require(Gpu::ReadDrm(zero, "4", counters) == Status::Reported && counters.begin()->second == 0, "Zero is a valid counter");
+  counters.clear();
+  std::istringstream absent("mali0 total used_pages 999\nkctx pid used_pages\na 21 12\n");
+  std::istringstream broken("mali0 total used_pages 999\nkctx pid used_pages\na 24 -1\n");
+  Require(Gpu::ReadMali(absent, 24, 4096, counters) == Status::NoPid &&
+          Gpu::ReadMali(broken, 24, 4096, counters) == Status::Unsupported && counters.empty(), "Mali missing PID vs invalid data");
   for(auto fd : {"3", "7"})
   {
     std::istringstream input("drm-driver: test\ndrm-client-id: 1\ndrm-pdev: 1:2:3\n"
@@ -109,7 +127,7 @@ void TestCounters()
           "DRM units, duplicate descriptors and cycle exclusion");
   counters.clear();
   std::istringstream unsupported("mali0 total used_pages 999\nabc 24 12\n");
-  Gpu::ReadMali(unsupported, 24, 4096, counters);
+  Require(Gpu::ReadMali(unsupported, 24, 4096, counters) == Status::Unsupported, "Missing Mali header");
   Require(counters.empty(), "Unsupported data must not become a GPU measurement");
   std::istringstream mali("mali0 total used_pages 999\nkctx pid used_pages\na 24 12\nb 83 27\nc 24 3\n");
   Gpu::ReadMali(mali, 24, 16384, counters);
@@ -117,11 +135,43 @@ void TestCounters()
   std::cout << "PASS: texture payload, DRM and Mali accounting\n";
 }
 
+void TestTextureLifetime()
+{
+  TvDemo::TextureTracker tracker;
+  tracker.Start();
+  auto texture = Texture::New(TextureType::TEXTURE_2D, Pixel::RGBA8888, 4, 4);
+  tracker.BeginSample();
+  tracker.Observe(texture);
+  tracker.Observe(texture);
+  Require(tracker.Read().live == 64 && tracker.Read().seen == 1, "One handle, two bindings");
+  auto data = PixelData::New(new uint8_t[16]{}, 16, 2, 2, Pixel::RGBA8888, PixelData::DELETE_ARRAY);
+  Require(texture.Upload(data, 0, 0, 0, 0, 2, 2), "Partial upload");
+  tracker.BeginSample(); // no binding in this sample, still alive
+  Require(tracker.Read().live == 64 && tracker.Read().released == 0, "Unbound texture retained by owner");
+  {
+    auto transient = Texture::New(TextureType::TEXTURE_2D, Pixel::RGBA8888, 8, 8);
+    Require(bool(transient), "Transient texture");
+  }
+  texture.Reset();
+  tracker.BeginSample();
+  const auto stats = tracker.Read();
+  Require(!stats.live && stats.seen == stats.released && !stats.unknown, "Tracker must not retain textures");
+#ifdef TV_DEMO_TEXTURE_EVENTS
+  Require(stats.events && stats.uploads == 1 && stats.seen == 2 && stats.peak == 320, "Between-sample lifetime");
+#else
+  Require(!stats.events && stats.peak == 64 && stats.seen == 1, "Stock Core sampled lifetime");
+#endif
+  tracker.ResetPeak();
+  Require(!tracker.Read().peak, "No stale interval peak");
+  tracker.Stop();
+}
+
 // Exercise the same scene and log timer, without a physical GPU.
 void ExerciseMemory()
 {
   using namespace NetflixTv;
   UiTestApplication harness(1920, 1080);
+  TestTextureLifetime();
   auto window = harness.GetWindow();
   auto root = window.GetRootLayer();
   SampleSession session(false);

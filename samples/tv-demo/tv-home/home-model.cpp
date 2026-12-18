@@ -379,6 +379,11 @@ bool Model::key(const string& k)
     immediate = !immediate;
     return true;
   }
+  if(k == "v")
+  {
+    keepTabs = !keepTabs;
+    return true;
+  }
   if(k == "c")
   {
     all = !all;

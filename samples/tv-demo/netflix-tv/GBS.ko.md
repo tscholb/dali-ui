@@ -87,6 +87,8 @@ DALI_FPS_TRACKING=1 NETFLIX_TV_UNDERLAY=0 NETFLIX_TV_AUTOPLAY=0 "$exe"
 
 ## 앱 안에서 GPU 메모리 비교하기
 
+`gpu=unavailable`일 때도 같은 `pid`와 `sample`에 조회 경로별 원인과 `tex_mode`, `tex_live_B`, `tex_peak_B`가 기록됩니다. [공통 진단 가이드](../README.md#gpu와-텍스처-측정)에서 원인별 의미와 기존 Core·이벤트 지원 Core의 차이를 확인하세요. `--no-video` 조건에서는 홈 → 아래 → 오른쪽 → 상세 → 뒤로 순서로 비교할 수 있습니다.
+
 같은 RPM에서 아래 명령을 **한 번에 하나씩** 실행합니다. 한 조건을 끝내면 앱을 종료하고 새 프로세스로 다음 조건을 시작합니다. TV에서는 다른 셸에서 `dlogutil | grep -F '[NetflixMemory]'`로 로그를 확인합니다. Ubuntu에서는 `./run.sh --build --memory-log`처럼 실행하면 표준 오류로 출력됩니다. 화면에 계측용 UI를 추가하지 않습니다.
 
 ```sh

@@ -295,6 +295,7 @@ struct Element
   Flow     flow       = Flow::Fixed;
   bool     focusFrame = false;
   bool     covered = false;
+  bool     tabContent = false;
   // Focus is a render transform. Keep the underlying decode and layout sizes stable.
   float zoom = 1, centerX = 0, centerY = 0;
   float drawX() const
@@ -316,6 +317,10 @@ struct Stats
   double pixelMiB{}, rssMiB = -1., hwmMiB = -1.;
   int coveredImages{};
   double frontMiB{}, coveredMiB{}, sharedMiB{}, prefetchMiB{}, retiringMiB{}, loadAllMiB{};
+  bool   keepTabs{};
+  int    hiddenTabs{}, hiddenViews{};
+  double hiddenTabMiB{};
+  size_t reusedTabViews{};
 };
 struct Model
 {
@@ -345,7 +350,7 @@ struct Model
   bool                      companion    = false;
   int                       tab = ForYou, row = Featured, col = 0, hero = 0, dialog = -1, app = -1;
   bool                      gradients = false, all = false, fit = false, hud = false, help = false, preload = false;
-  bool                      motion = true, immediate = false, fitGuide = false;
+  bool                      motion = true, immediate = false, fitGuide = false, keepTabs = false;
   Profiles                  profiles;
   Member&       viewer() { return profiles.active < 0 ? profiles.guest : profiles.members.at(profiles.active); }
   const Member& viewer() const { return profiles.active < 0 ? profiles.guest : profiles.members.at(profiles.active); }

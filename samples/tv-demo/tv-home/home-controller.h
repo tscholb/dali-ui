@@ -2,6 +2,7 @@
 #pragma once
 #include <dali-ui-foundation/dali-ui-foundation.h>
 #include <dali/devel-api/adaptor-framework/application.h>
+#include <dali/integration-api/debug.h>
 #include <dali/public-api/adaptor-framework/timer.h>
 #include <algorithm>
 #include <chrono>
@@ -10,6 +11,8 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include "../gpu-memory.h"
+#include "../texture-memory.h"
 #include "home-measurement.h"
 #include "home-model.h"
 #include "home-motion.h"
@@ -33,9 +36,10 @@ inline bool SameVisual(const Element& a, const Element& b)
 class HomeController : public ConnectionTracker
 {
 public:
-  explicit HomeController(const Library& library)
-  : model(library)
+  explicit HomeController(const Library& library, bool logMemory = false, bool keepTabs = false)
+  : model(library), memoryLog(logMemory)
   {
+    model.keepTabs = keepTabs;
   }
   void Init(Application application)
   {
@@ -53,6 +57,11 @@ public:
   }
   void Mount(Window target, const char* report = nullptr)
   {
+    const auto memoryFlag = std::getenv("TV_HOME_MEMORY_LOG");
+    memoryLog = memoryLog || report || (memoryFlag && std::string(memoryFlag) == "1");
+    const auto tabFlag = std::getenv("TV_HOME_KEEP_TABS");
+    if(tabFlag && std::string(tabFlag) == "1") model.keepTabs = true;
+    if(memoryLog) tracker.Start();
     window = target;
     window.SetBackgroundColor(Vector4(0, 0, 0, 1));
     window.KeyEventSignal().Connect(this, &HomeController::Key);
@@ -68,7 +77,8 @@ public:
       if(const char* config = std::getenv("TV_HOME_MODES"))
       {
         for(char mode : std::string(config))
-          if(mode == 'e' || mode == 'g' || mode == 'c' || mode == 'd' || mode == 'm' || mode == 'p' || mode == 't' || mode == 'r') model.key(std::string(1, mode));
+          if(mode == 'v') model.keepTabs = true;
+          else if(mode == 'e' || mode == 'g' || mode == 'c' || mode == 'd' || mode == 'm' || mode == 'p' || mode == 't' || mode == 'r') model.key(std::string(1, mode));
       }
       if(const char* log = std::getenv("TV_HOME_CSV"))
       {
@@ -76,7 +86,8 @@ public:
         if(!csv)
           std::cerr << "Cannot write " << log << '\n';
         else
-          csv << "ms,step,state,mode,residency,size,ready,views,texture_handles,pixel_mib,rss_mib,motion,release,prefetched,retiring,failed,transitioning,peak_pixel_mib,peak_retiring,guide_channel,guide_slot,preview_width,preview_height,covered_images,front_mib,covered_mib,shared_mib,prefetch_mib,retiring_mib,all_mib,vm_hwm_mib\n";
+          csv << "ms,step,state,mode,residency,size,ready,views,texture_handles,pixel_mib,rss_mib,motion,release,prefetched,retiring,failed,transitioning,peak_pixel_mib,peak_retiring,guide_channel,guide_slot,preview_width,preview_height,covered_images,front_mib,covered_mib,shared_mib,prefetch_mib,retiring_mib,all_mib,vm_hwm_mib"
+              << tabColumns << '\n';
       }
       const char* tourFlag = std::getenv("TV_HOME_TOUR");
       autoRun              = tourFlag && std::string(tourFlag) == "1";
@@ -87,7 +98,10 @@ public:
     sampler.TickSignal().Connect(this, &HomeController::SampleTransition);
     if(report)
     {
-      measurement.start(report, !app);
+      const auto releaseFlag = std::getenv("TV_HOME_MEASURE_IMMEDIATE");
+      model.immediate = releaseFlag && std::string(releaseFlag) == "1";
+      const auto tabRoute = std::getenv("TV_HOME_MEASURE_TABS");
+      measurement.start(report, !app, tabRoute && std::string(tabRoute) == "1");
       Dispatch(measurement.key());
       if(app)
       {
@@ -108,8 +122,14 @@ public:
   {
     const auto size = window.GetPositionSize();
     const char* marker = measurement.marker();
-    const auto result = measurement.sample(Probe(), IsTransitioning(), size.width, size.height, !marker || nodes.count(marker));
-    if(result == Measurement::Result::Next) Dispatch(measurement.key());
+    const auto snapshot = Probe();
+    const auto result = measurement.sample(snapshot, IsTransitioning(), size.width, size.height, !marker || nodes.count(marker), tracker.Read(), model.immediate);
+    if(result != Measurement::Result::Wait) LogMemory(snapshot);
+    if(result == Measurement::Result::Next)
+    {
+      measurement.beginStep(); // exclude the previous driver probe and log writes
+      Dispatch(measurement.key());
+    }
     if(result == Measurement::Result::Wait || result == Measurement::Result::Next) return true;
     measurementFinished = result == Measurement::Result::Done;
     if(app) app.Quit();
@@ -232,13 +252,53 @@ private:
     crossfade.FinishedSignal().Connect(this, &HomeController::FinishFade);
     crossfade.Play();
   }
+  using Nodes = std::map<string, Node>;
+
+  static void Discard(Nodes& entries)
+  {
+    for(auto& entry : entries) entry.second.view.Unparent();
+    entries.clear();
+  }
+
+  // Keep at most the last mounted page of each inactive tab. Detaching a
+  // view would trigger its DETACHED release policy even with a strong handle.
+  void SwitchTab(bool resized)
+  {
+    const bool invalidate = resized || profile != model.profiles.active ||
+                            fit != model.fit || gradients != model.gradients;
+    if(!model.keepTabs || invalidate)
+    {
+      for(auto& tab : hidden) Discard(tab);
+      reusedTabViews = 0;
+    }
+    else if(renderedTab != model.tab)
+    {
+      auto& previous = hidden[renderedTab];
+      for(auto it = nodes.begin(); it != nodes.end();)
+      {
+        if(!it->second.spec.tabContent)
+        {
+          ++it;
+          continue;
+        }
+        it->second.view.SetVisible(false);
+        previous.insert(nodes.extract(it++));
+      }
+    }
+    renderedTab = model.tab;
+    profile     = model.profiles.active;
+    fit         = model.fit;
+    gradients   = model.gradients;
+  }
+
   void Render(const string& key = {})
   {
     auto size = window.GetPositionSize();
     if(size.width < 1 || size.height < 1) return;
     const float nextScale = std::min(size.width / 1920.f, size.height / 1080.f);
     const bool  resized   = nextScale != scale;
-    if((resized || !model.motion || key == "d") && outgoing)
+    const bool switching = model.keepTabs && renderedTab != model.tab;
+    if((switching || resized || !model.motion || key == "d") && outgoing)
     {
       if(crossfade) crossfade.Clear();
       crossfade.Reset();
@@ -247,7 +307,7 @@ private:
     }
     scale                          = nextScale;
     auto                        ox = (size.width - 1920 * scale) / 2, oy = (size.height - 1080 * scale) / 2;
-    std::map<std::string, Node> next;
+    Nodes                       next;
     auto                        scene = model.scene(last, scale);
     // Observe the existing draw order without detaching or hiding any actor.
     // A translucent dialog or a partial box does not count as an opaque cover.
@@ -259,8 +319,10 @@ private:
          it->x == 0 && it->y == 0 && it->w == 1920 && it->h == 1080) covered = true;
     }
     motion.Begin(model, scene, nodes, scale, resized || ox != previousX || oy != previousY, key);
+    SwitchTab(resized);
+    auto& returning = hidden[model.tab];
     std::vector<std::string> order;
-    bool                     changed       = false;
+    bool                     changed       = switching;
     bool                     waitForBanner = false;
     for(auto& e : scene)
     {
@@ -268,7 +330,20 @@ private:
       View          v;
       bool          attach = false;
       const Vector3 target(ox + e.drawX() * scale, oy + e.drawY() * scale, 0.f);
-      if(it != nodes.end() && SameVisual(it->second.spec, e) && !(resized && e.kind == Kind::Label))
+      auto saved = e.tabContent ? returning.find(e.key) : returning.end();
+      if(saved != returning.end() && SameVisual(saved->second.spec, e))
+      {
+        v = saved->second.view;
+        if(e.kind == Kind::Label && saved->second.spec.content != e.content) Label::DownCast(v).SetText(e.content.c_str());
+        // A fast tab change can interrupt a shelf slide or banner fade.
+        v.SetProperty(Actor::Property::POSITION, target);
+        v.SetProperty(Actor::Property::OPACITY, 1.f);
+        motion.Place(v, e, nullptr, target, true);
+        v.SetVisible(true);
+        returning.erase(saved);
+        ++reusedTabViews;
+      }
+      else if(it != nodes.end() && SameVisual(it->second.spec, e) && !(resized && e.kind == Kind::Label))
       {
         v = it->second.view;
         motion.Place(v, e, &it->second.spec, target, false);
@@ -318,6 +393,8 @@ private:
       order.push_back(e.key);
       next.emplace(e.key, Node{e, v});
     }
+    // Data, selection or layout may have changed since the previous visit.
+    Discard(returning);
     if(!next.count("banner") && outgoing)
     {
       if(crossfade) crossfade.Clear();
@@ -364,7 +441,7 @@ private:
       peakMiB      = 0.;
       peakRetiring = 0;
       if(sampler.IsRunning()) sampler.Stop();
-      if((model.hud || csv.is_open()) && !model.help && IsTransitioning())
+      if((model.hud || csv.is_open() || (memoryLog && !measurement.active() && !tracker.Read().events)) && !model.help && IsTransitioning())
       {
         SampleTransition();
         sampler.Start();
@@ -509,6 +586,11 @@ public:
     Stats out;
     if(withRss) readProcessMemory(out);
     TextureBudget unique;
+    if(memoryLog && !tracker.Read().events)
+    {
+      tracker.BeginSample();
+      tracker.ObserveTree(window.GetRootLayer());
+    }
     auto count = [&](View view, Kind kind, Layer layer)
     {
       if(kind != Kind::Image && kind != Kind::Gradient) return;
@@ -516,20 +598,11 @@ public:
       const auto status = kind == Kind::Image ? ImageView::DownCast(view).GetLoadingStatus() : Ui::Visual::ResourceStatus::READY;
       if(status == Ui::Visual::ResourceStatus::FAILED) ++out.failed;
       bool bound = false;
-      for(uint32_t j = 0; j < view.GetRendererCount(); ++j)
+      TvDemo::VisitTextures(view, [&](Dali::Texture& t)
       {
-        auto renderer = view.GetRendererAt(j);
-        if(!renderer) continue;
-        auto textures = renderer.GetTextures();
-        if(!textures) continue;
-        for(uint32_t i = 0; i < textures.GetTextureCount(); ++i)
-        {
-          auto t = textures.GetTexture(i);
-          if(!t) continue;
-          bound = true;
-          unique.add(t.GetObjectPtr(), double(t.GetWidth()) * t.GetHeight() * Pixel::GetBytesPerPixel(t.GetPixelFormat()), layer);
-        }
-      }
+        bound = true;
+        unique.add(t.GetObjectPtr(), TvDemo::PayloadBytes(t.GetPixelFormat(), t.GetWidth(), t.GetHeight()), layer);
+      });
       if(bound && status == Ui::Visual::ResourceStatus::READY) ++out.ready;
     };
     for(auto& [key, n] : nodes)
@@ -544,6 +617,25 @@ public:
     const int active = out.total;
     for(const auto& n : motion.Exiting()) count(n.view, n.spec.kind, Layer::Retiring);
     if(outgoing) count(outgoing, Kind::Image, Layer::Retiring);
+    out.keepTabs       = model.keepTabs;
+    out.reusedTabViews = reusedTabViews;
+    // Include hidden resources in the same handle budget without making the
+    // current screen wait for a background tab's requests.
+    for(const auto& tab : hidden)
+    {
+      if(tab.empty()) continue;
+      ++out.hiddenTabs;
+      out.hiddenViews += static_cast<int>(tab.size());
+      for(const auto& entry : tab)
+      {
+        const auto& n = entry.second;
+        if(n.spec.kind != Kind::Image && n.spec.kind != Kind::Gradient) continue;
+        TvDemo::VisitTextures(n.view, [&](Dali::Texture& t)
+        {
+          unique.add(t.GetObjectPtr(), TvDemo::PayloadBytes(t.GetPixelFormat(), t.GetWidth(), t.GetHeight()), Layer::HiddenTab);
+        });
+      }
+    }
     unique.summarize(out);
     out.retiring     = out.total - active;
     out.pending      = out.total - out.ready - out.failed;
@@ -553,9 +645,37 @@ public:
   }
 
 private:
+  // Read driver counters only at checkpoints or on the slower interactive timer.
+  void LogMemory(const Stats& snapshot)
+  {
+    auto write = [](const std::string& line)
+    {
+#ifdef TV_DEMO_TIZEN
+      DALI_LOG_RELEASE_INFO("[HomeMemory] %s\n", line.c_str());
+#else
+      std::clog << "[HomeMemory] " << line << '\n';
+#endif
+    };
+    const auto gpu = app ? TvDemo::Gpu::Sample() : TvDemo::Gpu::Report{};
+    std::string key = "sample=" + std::to_string(memorySample++);
+#ifdef __linux__
+    key += " pid=" + std::to_string(getpid());
+#endif
+    std::ostringstream line;
+    line << key << " gpu=" << (app ? gpu.Status() : "mock") << " pixel_mib=" << snapshot.pixelMiB
+         << " pending=" << snapshot.pending << " failed=" << snapshot.failed << " moving=" << IsTransitioning();
+    line << " tab=" << model.tab << " keep_tabs=" << snapshot.keepTabs << " hidden_tabs=" << snapshot.hiddenTabs
+         << " hidden_views=" << snapshot.hiddenViews << " hidden_tab_mib=" << snapshot.hiddenTabMiB
+         << " reused_tab_views=" << snapshot.reusedTabViews;
+    tracker.Read().Log(line);
+    write(line.str());
+    gpu.Print(key, write);
+    tracker.ResetPeak();
+  }
+
   bool SampleTransition()
   {
-    if(model.help || (!model.hud && !csv.is_open())) return false;
+    if(model.help || (!model.hud && !csv.is_open() && !memoryLog)) return false;
     const auto sample = Probe(false);
     peakMiB           = sample.peakMiB;
     peakRetiring      = sample.peakRetiring;
@@ -574,6 +694,11 @@ private:
       if(model.advanceSlide()) Render();
     }
     last = Probe();
+    if(memoryLog && Clock::now() >= nextMemoryLog)
+    {
+      LogMemory(last);
+      nextMemoryLog = Clock::now() + std::chrono::seconds(1);
+    }
     if(csv.is_open())
     {
       const auto  preview   = nodes.find("epgPreview");
@@ -588,7 +713,9 @@ private:
           << ',' << (inGuide ? model.option : -1) << ',' << (inGuide ? model.slot : -1)
           << ',' << (inGuide ? preview->second.spec.desiredW : 0) << ',' << (inGuide ? preview->second.spec.desiredH : 0)
           << ',' << last.coveredImages << ',' << last.frontMiB << ',' << last.coveredMiB << ',' << last.sharedMiB
-          << ',' << last.prefetchMiB << ',' << last.retiringMiB << ',' << last.loadAllMiB << ',' << last.hwmMiB << std::endl;
+          << ',' << last.prefetchMiB << ',' << last.retiringMiB << ',' << last.loadAllMiB << ',' << last.hwmMiB;
+      writeTabStats(csv, last);
+      csv << std::endl;
     }
     if(running && ++delay >= 4)
     {
@@ -631,8 +758,16 @@ private:
   Clock::time_point           start;
   Stats                       last;
   Measurement                 measurement;
+  TvDemo::TextureTracker      tracker;
+  bool                        memoryLog = false;
+  unsigned                    memorySample = 0;
+  Clock::time_point           nextMemoryLog{};
   bool                        measurementFinished = false;
-  std::map<std::string, Node> nodes;
+  Nodes                       nodes;
+  std::array<Nodes, SectionCount> hidden;
+  int                         renderedTab = ForYou, profile = -1;
+  bool                        fit = false, gradients = false;
+  size_t                      reusedTabViews = 0;
   std::vector<std::string>    drawOrder;
   float                       scale = 0, previousX = 0, previousY = 0;
   bool                        autoRun = false, running = false;
