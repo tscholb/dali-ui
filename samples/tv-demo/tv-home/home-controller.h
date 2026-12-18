@@ -36,10 +36,11 @@ inline bool SameVisual(const Element& a, const Element& b)
 class HomeController : public ConnectionTracker
 {
 public:
-  explicit HomeController(const Library& library, bool logMemory = false, bool keepTabs = false)
+  explicit HomeController(const Library& library, bool logMemory = false, bool keepTabs = false, const char* gameMode = nullptr)
   : model(library), memoryLog(logMemory)
   {
     model.keepTabs = keepTabs;
+    model.configureGame(gameMode ? gameMode : std::getenv("TV_HOME_GAME_ENTRY"));
   }
   void Init(Application application)
   {
@@ -101,7 +102,9 @@ public:
       const auto releaseFlag = std::getenv("TV_HOME_MEASURE_IMMEDIATE");
       model.immediate = releaseFlag && std::string(releaseFlag) == "1";
       const auto tabRoute = std::getenv("TV_HOME_MEASURE_TABS");
-      measurement.start(report, !app, tabRoute && std::string(tabRoute) == "1");
+      const auto gameRoute = std::getenv("TV_HOME_MEASURE_GAMING");
+      measurement.start(report, !app, tabRoute && std::string(tabRoute) == "1",
+                        gameRoute && std::string(gameRoute) == "1", model.needsGameSetup());
       Dispatch(measurement.key());
       if(app)
       {
@@ -174,7 +177,7 @@ private:
         if(e.id >= 0)
         {
           const auto& role = model.lib.get(e.id).role;
-          if(role == "photo")
+          if(role == "photo" || role == "game-setup")
           {
             image.SetFittingMode(Ui::Image::FittingMode::OVER_FIT_KEEP_ASPECT_RATIO);
             // A colour visual avoids loading another texture for the placeholder.
@@ -591,7 +594,9 @@ public:
       tracker.BeginSample();
       tracker.ObserveTree(window.GetRootLayer());
     }
-    auto count = [&](View view, Kind kind, Layer layer)
+    out.gameEntry = model.gameEntryName();
+    out.gamePhase = model.gamePhase();
+    auto count = [&](View view, Kind kind, Layer layer, GamePart part = GamePart::None)
     {
       if(kind != Kind::Image && kind != Kind::Gradient) return;
       ++out.total;
@@ -601,7 +606,7 @@ public:
       TvDemo::VisitTextures(view, [&](Dali::Texture& t)
       {
         bound = true;
-        unique.add(t.GetObjectPtr(), TvDemo::PayloadBytes(t.GetPixelFormat(), t.GetWidth(), t.GetHeight()), layer);
+        unique.add(t.GetObjectPtr(), TvDemo::PayloadBytes(t.GetPixelFormat(), t.GetWidth(), t.GetHeight()), layer, part);
       });
       if(bound && status == Ui::Visual::ResourceStatus::READY) ++out.ready;
     };
@@ -610,7 +615,7 @@ public:
       const bool warm = n.spec.flow == Flow::Prefetch;
       const bool stress = model.all && key.rfind("load", 0) == 0;
       const auto layer = warm ? Layer::Prefetch : stress ? Layer::LoadAll : n.spec.covered ? Layer::Covered : Layer::Front;
-      count(n.view, n.spec.kind, layer);
+      count(n.view, n.spec.kind, layer, n.spec.gamePart);
       if(layer == Layer::Prefetch && n.spec.kind == Kind::Image) ++out.prefetched;
       if(layer == Layer::Covered && n.spec.kind == Kind::Image) ++out.coveredImages;
     }
@@ -666,7 +671,11 @@ private:
          << " pending=" << snapshot.pending << " failed=" << snapshot.failed << " moving=" << IsTransitioning();
     line << " tab=" << model.tab << " keep_tabs=" << snapshot.keepTabs << " hidden_tabs=" << snapshot.hiddenTabs
          << " hidden_views=" << snapshot.hiddenViews << " hidden_tab_mib=" << snapshot.hiddenTabMiB
-         << " reused_tab_views=" << snapshot.reusedTabViews;
+         << " reused_tab_views=" << snapshot.reusedTabViews
+         << " game_entry=" << snapshot.gameEntry << " game_phase=" << snapshot.gamePhase
+         << " game_setup_mib=" << snapshot.gameSetupMiB << " game_backdrop_mib=" << snapshot.gameBackdropMiB
+         << " game_cards_mib=" << snapshot.gameCardsMiB << " game_devices_mib=" << snapshot.gameDevicesMiB
+         << " game_shared_mib=" << snapshot.gameSharedMiB << " game_art_bound_mib=" << snapshot.gameArtBoundMiB;
     tracker.Read().Log(line);
     write(line.str());
     gpu.Print(key, write);

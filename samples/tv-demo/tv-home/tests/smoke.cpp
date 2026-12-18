@@ -285,6 +285,36 @@ int main(int argc, char** argv)
       }
       return false;
     };
+    {
+      TvHome::Model game(lib);
+      game.configureGame(std::getenv("TV_HOME_GAME_ENTRY"));
+      const auto first = run("F7");
+      if(game.needsGameSetup())
+      {
+        if(!hasLabel("게이밍 허브 시작하기") || (first.gameArtBoundMiB > 0) != (game.gameEntry != TvHome::GameEntry::Plain) ||
+           (first.coveredImages > 0) != (game.gameEntry != TvHome::GameEntry::Solo))
+          throw std::runtime_error("Incorrect first-use artwork or covered game layer");
+        run("Return");
+        if(!hasLabel("컨트롤러 설정")) throw std::runtime_error("Missing controller setup");
+        run("Return");
+        if(!hasLabel("어떤 게임을 좋아하세요?")) throw std::runtime_error("Missing game preference");
+        run("Return");
+      }
+      const auto hub = run("F7");
+      if(hub.gameArtBoundMiB || hub.coveredImages || !hub.gameDevicesMiB || hasLabel("게이밍 허브 시작하기"))
+        throw std::runtime_error("Setup artwork survived completion");
+      run("Home");
+      run("v");
+      const auto retained = run("F7");
+      run("Home");
+      const auto again = run("F7");
+      if(again.hiddenTabs != 1 || again.reusedTabViews <= retained.reusedTabViews ||
+         again.gameArtBoundMiB || std::abs(again.pixelMiB - retained.pixelMiB) > .01)
+        throw std::runtime_error("Game reentry changed the retained image set");
+      run("v");
+      run("Home");
+      std::cout << "PASS: Gaming Hub first visit, setup release and retained reentry\n";
+    }
     auto holdSelect = [&]
     {
       emitKey("Return", true);

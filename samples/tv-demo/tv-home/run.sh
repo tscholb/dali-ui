@@ -14,7 +14,10 @@ From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-demo/tv-home/run.sh --test                   Model checks without a display
   ./samples/tv-demo/tv-home/run.sh --audit decode.csv       Decode the active catalog
   ./samples/tv-demo/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
-  ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd] [--immediate] [--tabs] [--keep-tabs]  Baseline route, window or mock, 1080p or 2160p
+  ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming] [--keep-tabs]
+  ./samples/tv-demo/tv-home/run.sh --measure --gaming --game-entry=overlay --mock
+        --game-entry=overlay|plain|solo|off|legacy selects setup artwork over the hub,
+        no artwork, setup alone, no setup, or the previous game tab. Default: overlay.
         TV_HOME_RESULTS selects a directory for the new per-run folder outside the checkout.
   ./samples/tv-demo/tv-home/run.sh --scene live.tsv Up Up Right Right Return
 Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
@@ -28,6 +31,7 @@ Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
         F5 multi view: select another source. Enter opens tools, Down changes source.
         PIP tools include size, position and swap. Esc goes back. F5 exits multi view.
         F6 game bar on HDMI console or PC with Game Mode on/auto. Hold Play/Pause for 1 s.
+        F7 enter Gaming Hub directly. Right + Enter skips first-use setup.
         For You: Down past the last row for media preferences, Continue Playing and Watch Later.
         Page Up/Down change channels. In the list, Enter tunes and Esc returns without tuning.
         Home app strip: F2, Up, Enter to preview usage order. Choose Done or Undo.
@@ -47,14 +51,18 @@ export DALI_ENABLE_DECODE_JPEG_TO_YUV_420=${DALI_ENABLE_DECODE_JPEG_TO_YUV_420:-
 export DALI_ENABLE_DECODE_JPEG_TO_YUV_444=${DALI_ENABLE_DECODE_JPEG_TO_YUV_444:-0}
 rebuild=0
 if [[ ${1:-} == --build ]]; then rebuild=1; shift; fi
-while [[ ${1:-} == --memory-log || ${1:-} == --keep-tabs ]]; do
-  if [[ $1 == --memory-log ]]; then export TV_HOME_MEMORY_LOG=1; else export TV_HOME_KEEP_TABS=1; fi
+while [[ ${1:-} == --memory-log || ${1:-} == --keep-tabs || ${1:-} == --game-entry=* ]]; do
+  case "$1" in
+    --memory-log) export TV_HOME_MEMORY_LOG=1 ;;
+    --keep-tabs) export TV_HOME_KEEP_TABS=1 ;;
+    --game-entry=*) export TV_HOME_GAME_ENTRY="${1#*=}" ;;
+  esac
   shift
 done
 if [[ ${1:-} == --measure ]]; then
   shift
   width=1920
-  export TV_HOME_MEASURE_IMMEDIATE=0 TV_HOME_MEASURE_TABS=0
+  export TV_HOME_MEASURE_IMMEDIATE=0 TV_HOME_MEASURE_TABS=0 TV_HOME_MEASURE_GAMING=0
   runtime=window
   for option in "$@"; do
     case "$option" in
@@ -62,10 +70,16 @@ if [[ ${1:-} == --measure ]]; then
       --uhd) width=3840 ;;
       --immediate) export TV_HOME_MEASURE_IMMEDIATE=1 ;;
       --tabs) export TV_HOME_MEASURE_TABS=1 ;;
+      --gaming) export TV_HOME_MEASURE_GAMING=1 ;;
+      --game-entry=*) export TV_HOME_GAME_ENTRY="${option#*=}" ;;
       --keep-tabs) export TV_HOME_KEEP_TABS=1 ;;
-      *) echo 'Use --measure [--mock] [--uhd] [--immediate] [--tabs] [--keep-tabs]' >&2; exit 2 ;;
+      *) echo 'Use --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming] [--game-entry=MODE] [--keep-tabs]' >&2; exit 2 ;;
     esac
   done
+  if (( TV_HOME_MEASURE_TABS && TV_HOME_MEASURE_GAMING )); then
+    echo 'Choose --tabs or --gaming, not both.' >&2
+    exit 2
+  fi
   if [[ $runtime == mock ]]; then
     tv_demo_build tv-home "$build" TV_HOME_BUILD_MOCK ON
   else

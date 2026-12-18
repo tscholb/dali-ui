@@ -16,6 +16,7 @@ inline constexpr int         dailyPromos[]     = {4, 1, 3, 2, 5};
 inline constexpr const char* mediaItems[] = {"선호 서비스", "이어보기", "나중에 보기", "자녀 보호", "미리보기 소리"};
 static_assert(std::size(mediaItems) == Model::MediaCount);
 inline constexpr const char* gameOptions[]     = {"게임 등급 잠금", "맞춤 추천", "게임 취향", "오디오", "음악 플레이어"};
+inline constexpr const char* gameTypes[]       = {"전체", "스포츠", "모험", "레이싱"};
 inline constexpr const char* gameOptionIcons[] = {"check", "smile", "game", "speaker", "music"};
 inline constexpr const char* bluetoothDevices[] = {"NOVA 헤드폰", "거실 사운드바", "무선 스피커"};
 inline constexpr const char* controls[]        = {"전체 설정", "밝기", "화면 모드", "음향 모드", "소리 출력", "블루투스", "네트워크", "취침 예약", "게임 모드", "자막", "화면 선명도", "색온도", "눈 보호 모드", "고객지원"};

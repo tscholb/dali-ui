@@ -25,7 +25,10 @@ Library::Library(string path)
   if(!line.empty() && line.back() == '\r') line.pop_back();
   if(line != "id\tpath\twidth\theight\tcodec\trole\tstill\taxis\tstart\tend\tbinding") throw std::runtime_error("Invalid catalog header in " + root);
   std::map<string, int*> bindings  = {{"hero0", &covers[0]}, {"hero1", &covers[1]}, {"hero2", &covers[2]}, {"shadeX", &shadeX}, {"shadeY", &shadeY}};
-  bool                   hasPhotos = false, hasLive = false, hasApps = false;
+  bindings.emplace("gameWelcome", &setupArt[0]);
+  bindings.emplace("gameController", &setupArt[1]);
+  bindings.emplace("gamePreference", &setupArt[2]);
+  bool hasPhotos = false, hasLive = false, hasApps = false;
   while(getline(f, line))
   {
     std::istringstream in(line);
@@ -46,10 +49,15 @@ Library::Library(string path)
       {
         if(a.role != "gradient" || a.axis != (tag == "shadeX" ? "x" : "y")) throw std::runtime_error("Invalid shade " + tag);
       }
+      else if(tag.rfind("game", 0) == 0)
+      {
+        if(a.role != "game-setup") throw std::runtime_error("Expected setup artwork for " + tag);
+      }
       else if(a.role != "photo")
         throw std::runtime_error("Expected a photo for " + tag);
       *it->second = a.id;
     }
+    if(a.role == "game-setup" && tag == "-") throw std::runtime_error("Missing setup artwork binding");
     auto [it, inserted] = byId.emplace(a.id, a);
     const Asset& prev   = it->second;
     if(!inserted && (prev.path != a.path || prev.w != a.w || prev.h != a.h || prev.format != a.format || prev.role != a.role || prev.still != a.still || prev.axis != a.axis || prev.start != a.start || prev.end != a.end))
@@ -64,6 +72,10 @@ Library::Library(string path)
     if(a.role == "logo" || a.role == "icon" || a.role == "art") hasApps = true;
     slots.push_back(a);
   }
+  // The public demo needs no additional files. Optional setup-only artwork
+  // must stay out of the home, app, search and gallery collections.
+  for(size_t i = 0; i < setupArt.size(); ++i)
+    if(setupArt[i] < 0) setupArt[i] = covers[(i + 1) % covers.size()];
   for(const auto& binding : bindings)
     if(*binding.second < 0) throw std::runtime_error("Missing binding " + binding.first);
   if(!hasPhotos || !hasLive || !hasApps) throw std::runtime_error("Missing a tab's images");
@@ -409,17 +421,25 @@ bool Model::key(const string& k)
     hud = !hud;
     return true;
   }
-  if(k == "Home" || k == "h")
+  if(k == "Home" || k == "h" || k == "F7")
   {
-    selectTab(ForYou);
+    // F7 is a lab shortcut. Skip warming Art and Live on the way to Game.
+    selectTab(k == "F7" ? Game : ForYou);
     row    = Featured;
     col    = 0;
+    setup.page = GameSetup::Closed;
     dialog = picked = -1;
     editing = hiddenRow = false;
     sorting = SortStep::None;
     appPopup = {};
     multi = {};
     open(Panel::None);
+    if(tab == Game) beginGameSetup();
+    return true;
+  }
+  if(setup.page != GameSetup::Closed)
+  {
+    gameSetupKey(k, ok, back);
     return true;
   }
   if(appPopup.page != AppPopup::Page::Closed)
@@ -526,6 +546,7 @@ bool Model::key(const string& k)
     {
       row = ok ? Featured : Banner;
       col = 0;
+      if(tab == Game) beginGameSetup();
     }
     return true;
   }
@@ -656,7 +677,7 @@ bool Model::key(const string& k)
         }
         else
           row = k == "Up" ? Featured : FirstShelf;
-        col = 0;
+        col = tab == Game && !legacyGame() && row == Featured ? hero : 0;
       }
       return true;
     }
@@ -751,6 +772,7 @@ bool Model::key(const string& k)
   }
   else if(k == "Down" && row < static_cast<int>(items.size()))
   {
+    if(tab == Game && !legacyGame() && row == Featured) hero = col;
     ++row;
     col = 0;
   }

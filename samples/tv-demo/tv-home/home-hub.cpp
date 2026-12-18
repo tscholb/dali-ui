@@ -195,8 +195,7 @@ std::vector<Choice> Model::options() const
       if(row == GameOptions)
       {
         const char*  ages[]   = {"해제", "전체 이용가", "12세", "15세"};
-        const char*  types[]  = {"전체", "스포츠", "모험", "레이싱"};
-        const string values[] = {ages[gameRating], tailored ? "켜짐" : "꺼짐", types[gamePreference], settings.value(4), music ? "재생 중" : "정지"};
+        const string values[] = {ages[gameRating], tailored ? "켜짐" : "꺼짐", gameTypes[gamePreference], settings.value(4), music ? "재생 중" : "정지"};
         for(size_t i = 0; i < std::size(gameOptions); ++i)
           items.push_back({string(gameOptions[i]) + "     " + values[i]});
         break;
@@ -217,7 +216,7 @@ std::vector<string> Model::actions() const
     case Live:
       return {"편성표", "전체", "영화", "스포츠", "음악", "자연", "키즈"};
     case Game:
-      return {"컨트롤러", "연결 기기", "게임 앱", "게임 설정", "보관함"};
+      return gameActions();
     case Daily:
       return {"홈 기기", "운동 기록", "업무 공간", "키즈", "노래방"};
     case Apps:
@@ -254,20 +253,7 @@ void Model::hubAction()
       }
       break;
     case Game:
-      if(col == 1)
-        open(Panel::Inputs);
-      else if(col == 2)
-      {
-        filter = 1;
-        open(Panel::Manage);
-      }
-      else if(col == 4)
-        open(Panel::Saved);
-      else
-      {
-        open(Panel::Gaming);
-        option = col == 3 ? 1 : 0;
-      }
+      gameAction();
       break;
     case Daily:
     {
@@ -360,7 +346,7 @@ void Model::deviceKey(const string& k, bool ok, bool back)
     usbKey(k, ok, back);
     return;
   }
-  if(d.page == InputPage::Preview && tab == ForYou && row == Featured && (back || ok))
+  if(d.page == InputPage::Preview && (back || ok) && ((tab == ForYou && row == Featured) || directGameInput()))
   {
     open(Panel::None);
     return;
@@ -719,7 +705,7 @@ void Model::panelKey(const string& k, bool ok, bool back)
         tailored = !tailored;
         break;
       case 2:
-        gamePreference = (gamePreference + 1) % 4;
+        gamePreference = (gamePreference + 1) % std::size(gameTypes);
         break;
       case 3:
         settings.selected = 4;

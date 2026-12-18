@@ -340,7 +340,7 @@ void Screen::detail()
 
 void Screen::diagnostics(const Stats& stats)
 {
-  box("stats", 1290, 129, 584, 644, 0x101925, 23, .98f);
+  box("stats", 1290, 129, 584, m.tab == Game ? 734 : 644, 0x101925, 23, .98f);
   text("statsHeader", 1320, 145, 380, 50, "이미지 메모리", 29, white, true);
   text("statsHelp", 1700, 145, 154, 50, "F1  도움말", 20, quiet, false, true);
   text("bytes", 1320, 198, 530, 42, "텍스처 픽셀     " + dec(stats.pixelMiB) + " MiB", 26, blue, true);
@@ -362,6 +362,11 @@ void Screen::diagnostics(const Stats& stats)
   text("keepTabs", 1320, 628, 532, 36, string("V  방문한 탭의 행 유지   ") + (m.keepTabs ? "켬" : "끔") + "      숨긴 탭   " + to_string(stats.hiddenTabs), 21, white, true);
   text("hiddenTabs", 1320, 667, 532, 36, "숨긴 탭 전용   " + dec(stats.hiddenTabMiB) + " MiB     재사용   " + to_string(stats.reusedTabViews) + "회", 21, blue, true);
   text("scope", 1320, 716, 532, 36, "텍스처는 연결된 픽셀 추정치입니다. GPU 실측 제외", 19, quiet);
+  if(m.tab == Game)
+  {
+    text("gameMemory", 1320, 757, 535, 38, "안내 그림 전체   " + dec(stats.gameArtBoundMiB) + "    전용   " + dec(stats.gameSetupMiB) + " MiB", 21, blue, true);
+    text("gameMemoryParts", 1320, 798, 535, 38, "배경 " + dec(stats.gameBackdropMiB) + "    카드 " + dec(stats.gameCardsMiB) + "    기기 " + dec(stats.gameDevicesMiB) + " MiB", 20);
+  }
 }
 
 void Screen::guide()
@@ -388,7 +393,7 @@ void Screen::guide()
   shortcut(2, "Esc / Backspace", "뒤로 가기 · 첫 화면에서 종료");
   shortcut(3, "Home / F2", "홈 복귀 / 길게 선택 · 검색 결과 · 자동 넘김");
   shortcut(4, "F3 / F4", "편성표 / 채널 목록  ·  F3 길게 눌러도 열기");
-  text("helpTour", 936, 130, 508, 50, "F5 멀티뷰   F6 게임 바   B 자동 탐색   Q 종료", 21, quiet, true);
+  text("helpTour", 796, 130, 670, 50, "F5 멀티뷰   F6 게임 바   F7 게이밍 허브   B 자동 탐색   Q 종료", 21, quiet, true);
   shortcut(5, "M", "이미지 메모리 패널 열기 또는 닫기");
   shortcut(6, "G", "배너 음영 비교 · 이미지 / 선형 그라디언트");
   shortcut(7, "D / E", "표시 크기로 요청 · 전체 / 편성표 미리보기");
@@ -411,6 +416,8 @@ void Screen::guide()
 Scene Model::scene(const Stats& stats, float scale) const
 {
   Screen     s(*this, scale);
+  const bool setupOpen = setup.page != GameSetup::Closed;
+  const bool setupOnly = setupOpen && gameEntry == GameEntry::Solo;
   const bool compact = row >= FirstShelf && tab != Apps;
   const bool strip   = tab == ForYou && (row == Shortcuts || row == Prompts);
   const int  first   = compact ? row - 1 : 0;
@@ -421,7 +428,7 @@ Scene Model::scene(const Stats& stats, float scale) const
   {
     for(const auto& a : lib.slots) s.resource("load" + to_string(a.slot), a.id, 0, 0, 8, 8, 0, Screen::Sizing::Original);
   }
-  else if(preload && !multi.active() && row != GameOptions && row != MediaOptions)
+  else if(preload && !setupOnly && !multi.active() && row != GameOptions && row != MediaOptions)
   {
     int next = first + ((compact || strip) ? 2 : 1);
     if(tab == Apps)
@@ -433,6 +440,13 @@ Scene Model::scene(const Stats& stats, float scale) const
       s.cards(next, 0, true);
   }
   s.box("base", 0, 0, 1920, 1080, ink);
+  if(setupOnly)
+  {
+    s.gameSetup();
+    if(hud) s.diagnostics(stats);
+    if(help) s.guide();
+    return std::move(s.elements);
+  }
   if(multi.active())
   {
     // Opaque Multi View replaces the home layers. Keep explicit C-mode loads only.
@@ -493,6 +507,7 @@ Scene Model::scene(const Stats& stats, float scale) const
   if(dialog >= 0) s.detail();
   if(channelMenu.open) s.channelList();
   if(appPopup.page != AppPopup::Page::Closed) s.appOptions();
+  if(setupOpen) s.gameSetup();
   if(hud) s.diagnostics(stats);
   if(help) s.guide();
   return std::move(s.elements);

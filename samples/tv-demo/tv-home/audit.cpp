@@ -214,6 +214,70 @@ void checkMediaFlows(const Library& lib)
   require(m.viewer().history.empty() && m.viewer().photos.empty() && !m.artMat(first).style, "private art state");
   std::cout << "PASS: search resume, multi view, device approval, USB transfer, art history and mats\n";
 }
+void checkGamingHub(const Library& lib)
+{
+  Model m(lib);
+  auto keys = checkedKeys(m, lib);
+  auto has = [&](const string& key)
+  {
+    const auto scene = m.scene();
+    return std::any_of(scene.begin(), scene.end(), [&](const Element& e) { return e.key == key; });
+  };
+  keys({"Up", "Up", "Right", "Right", "Right"});
+  require(has("gameServices") && !has("setupBase"), "tab preview consumed first-use setup");
+  keys({"Return"});
+  require(has("setupTitle0") && has("setupArt") && has("gameCard0"), "layered welcome");
+  for(const auto& e : m.scene())
+  {
+    if(e.key.rfind("setup", 0) == 0) require(!e.tabContent, "cached a setup view");
+    if(e.key == "setupArt") require(e.id == lib.setupArt[0] && e.gamePart == GamePart::SetupArt, "setup art binding");
+  }
+  keys({"F3", "Down", "Return", "Right", "Return", "Right", "Escape"});
+  require(m.panel == Panel::None && has("setupTitle1") && !m.controller, "setup modal and draft");
+  keys({"Escape", "Escape"});
+  require(!m.setup.done && !m.controller && !m.gamePreference && m.row == Model::Navigation, "cancel setup");
+  keys({"Down", "Return", "Right", "Return", "Right", "Return"});
+  require(m.setup.done && m.controller && m.gamePreference == 1 && m.row == Model::Banner && !has("setupArt"), "apply setup");
+  keys({"Home", "F7"});
+  require(has("gameCard0Ring") && !has("setupBase"), "repeat visit");
+  for(size_t i = 1; i < m.rails().front().size(); ++i) keys({"Right"});
+  const int chosen = m.col;
+  require(has("gameCard" + std::to_string(chosen) + "Ring"), "recommendations scroll to last card");
+  keys({"Down", "Right", "Return"});
+  require(m.panel == Panel::Inputs && m.option == 2 && m.devices.page == InputPage::Preview, "open game console");
+  keys({"Escape"});
+  require(m.panel == Panel::None && m.col == 1 && m.row == Model::Shortcuts, "return to console shortcut");
+  keys({"Right", "Return"});
+  require(m.dialog == lib.sections[Apps].front(), "open catalog app");
+  keys({"Escape", "Up"});
+  require(m.col == chosen && m.row == Model::Featured, "restore chosen game");
+
+  for(auto mode : {"plain", "solo", "off", "legacy"})
+  {
+    m.setup = {};
+    m.configureGame(mode);
+    keys({"Home", "F7"});
+    const bool plain = m.gameEntry == GameEntry::Plain, solo = m.gameEntry == GameEntry::Solo;
+    require(has("setupBase") == (plain || solo) && has("setupArt") == solo && has("gameTint") != solo, "setup comparison modes");
+    if(plain || solo) keys({"Right", "Return"});
+    require(has("gameTint") && !has("setupBase") && has("gameServices") != m.legacyGame(), "skip or bypass setup");
+  }
+
+  int handles[3]{};
+  TextureBudget budget;
+  budget.add(handles, 1048576, Layer::HiddenTab);
+  budget.add(handles, 1048576, Layer::Front, GamePart::SetupArt);
+  budget.add(handles + 1, 524288, Layer::Front, GamePart::SetupArt);
+  budget.add(handles + 1, 524288, Layer::Front, GamePart::SetupArt);
+  budget.add(handles + 2, 262144, Layer::Covered, GamePart::Cards);
+  budget.add(handles + 2, 262144, Layer::Covered, GamePart::Backdrop);
+  Stats s;
+  budget.summarize(s);
+  require(s.textures == 3 && s.gameArtBoundMiB == 1.5 && s.gameSetupMiB == .5 && s.gameSharedMiB == 1.25 &&
+          s.pixelMiB == 1.75 && s.sharedMiB == 1., "game artwork and hidden tab deduplication");
+  std::cout << "PASS: Gaming Hub setup, cancellation, shortcuts, game focus and shared artwork\n";
+}
+
 void checkTvControls(const Library& lib)
 {
   // An object shared between a covered row and the front must not count twice.
@@ -270,6 +334,7 @@ void exercise(const Library& lib)
 {
   checkChannelsAndApps(lib);
   checkMediaFlows(lib);
+  checkGamingHub(lib);
   checkTvControls(lib);
   Model m(lib);
   auto  check = [&]
@@ -333,6 +398,7 @@ void exercise(const Library& lib)
     for(int i = 0; i < t; i++) m.key("Right");
     require(m.row == Model::Navigation && m.tab == t, "tab navigation");
     navigate({"Return"});
+    if(t == Game) navigate({"Right", "Return"}); // skip the first-use walkthrough
     auto rows = m.rails();
     for(size_t r = 0; r < rows.size(); ++r)
     {

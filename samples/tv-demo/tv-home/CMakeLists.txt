@@ -7,7 +7,7 @@ IF(NOT COMMAND DALI_ADD_SAMPLE)
   INCLUDE("${CMAKE_CURRENT_LIST_DIR}/../../common.cmake")
 ENDIF()
 
-SET(TV_HOME_SOURCES home-model.cpp home-measurement.cpp home-hub.cpp home-search.cpp home-scene.cpp hub-scene.cpp panel-scene.cpp usb-media.cpp profiles.cpp channel-list.cpp app-options.cpp multi-view.cpp art-library.cpp media-options.cpp)
+SET(TV_HOME_SOURCES home-model.cpp home-measurement.cpp home-hub.cpp home-search.cpp home-scene.cpp hub-scene.cpp gaming-hub.cpp panel-scene.cpp usb-media.cpp profiles.cpp channel-list.cpp app-options.cpp multi-view.cpp art-library.cpp media-options.cpp)
 DALI_ADD_SAMPLE(tv-home.example tv-home-example.cpp ${TV_HOME_SOURCES} audit.cpp)
 INCLUDE("${CMAKE_CURRENT_LIST_DIR}/../memory.cmake")
 

@@ -206,6 +206,7 @@ void Screen::appStore()
 }
 void Screen::heroPanel()
 {
+  const auto  start = elements.size();
   const bool  live = m.tab == Live, game = m.tab == Game;
   const bool  onHero = m.row == Model::Banner;
   int         i      = m.row == Model::Featured ? m.col : 0;
@@ -236,6 +237,8 @@ void Screen::heroPanel()
   pill("hubButton", live ? "시청하기" : "자세히 보기", 86, 361, 202, 57, onHero, game ? 0x583882 : 0x273447);
   if(live || game)
   {
+    if(game) markGamePart(start, GamePart::Backdrop);
+    const auto cardsStart = elements.size();
     text("hubRowTitle", 84, 449, 1120, 56, live ? m.filter ? string(genres[m.filter]) + " 추천 방송" : "지금 방송 중" : "추천 게임", 31, white, true);
     for(int n = 0; n < int(items.size()); ++n)
     {
@@ -261,7 +264,10 @@ void Screen::heroPanel()
       text(k + "Caption", x + 17, live ? 619 : 688, w - 30, 53, m.itemTitle(photo), 27, white, true);
     }
     text("actionTitle", 85, 794, 960, 56, game ? "컨트롤러 및 게임 서비스" : "채널 가이드", 29, white, true);
+    if(game) markGamePart(cardsStart, GamePart::Cards);
+    const auto actionsStart = elements.size();
     actionBar(874);
+    if(game) markGamePart(actionsStart, GamePart::Devices);
     if(live) text("guideNote", 85, 979, 1600, 46, "편성표에서 채널과 시간대를 선택해 시청을 예약할 수 있어요.", 22, quiet);
   }
   else
@@ -311,6 +317,8 @@ void Screen::hub()
     art();
   else if(m.tab == Apps)
     appStore();
+  else if(m.tab == Game && !m.legacyGame())
+    gamingHub();
   else
     heroPanel();
 }

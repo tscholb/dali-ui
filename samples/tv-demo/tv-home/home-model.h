@@ -248,6 +248,7 @@ struct Library
   std::vector<UsbItem>                       media;
   std::map<int, Asset>                       byId;
   std::array<int, 3>                         covers{{-1, -1, -1}};
+  std::array<int, 3>                         setupArt{{-1, -1, -1}};
   int                                        shadeX{-1}, shadeY{-1};
   std::array<std::vector<int>, SectionCount> sections;
   std::map<string, int>                      titles;
@@ -277,6 +278,16 @@ enum class Flow
   Shelf,
   Prefetch
 };
+// A second, independent breakdown of the same unique texture handles.
+enum class GamePart { None, Backdrop, Cards, Devices, SetupArt, Shared };
+enum class GameEntry { Overlay, Plain, Solo, Off, Legacy };
+struct GameSetup
+{
+  enum Page { Closed, Welcome, Controller, Preference };
+  Page page = Closed;
+  bool done = false, skip = false, connect = false;
+  int preference = 0;
+};
 struct Element
 {
   string   key;
@@ -298,6 +309,7 @@ struct Element
   bool     tabContent = false;
   // Focus is a render transform. Keep the underlying decode and layout sizes stable.
   float zoom = 1, centerX = 0, centerY = 0;
+  GamePart gamePart = GamePart::None;
   float drawX() const
   {
     return x + (x - centerX) * (zoom - 1);
@@ -321,6 +333,10 @@ struct Stats
   int    hiddenTabs{}, hiddenViews{};
   double hiddenTabMiB{};
   size_t reusedTabViews{};
+  const char* gameEntry = "overlay";
+  const char* gamePhase = "outside";
+  double gameBackdropMiB{}, gameCardsMiB{}, gameDevicesMiB{}, gameSetupMiB{}, gameSharedMiB{};
+  double gameArtBoundMiB{}; // Inclusive of shared handles. Not an additive bucket.
 };
 struct Model
 {
@@ -351,6 +367,13 @@ struct Model
   int                       tab = ForYou, row = Featured, col = 0, hero = 0, dialog = -1, app = -1;
   bool                      gradients = false, all = false, fit = false, hud = false, help = false, preload = false;
   bool                      motion = true, immediate = false, fitGuide = false, keepTabs = false;
+  GameEntry                 gameEntry = GameEntry::Overlay;
+  GameSetup                 setup;
+  bool legacyGame() const { return gameEntry == GameEntry::Legacy; }
+  bool needsGameSetup() const { return !setup.done && !legacyGame() && gameEntry != GameEntry::Off; }
+  void configureGame(const char* value);
+  const char* gameEntryName() const;
+  const char* gamePhase() const;
   Profiles                  profiles;
   Member&       viewer() { return profiles.active < 0 ? profiles.guest : profiles.members.at(profiles.active); }
   const Member& viewer() const { return profiles.active < 0 ? profiles.guest : profiles.members.at(profiles.active); }
@@ -415,6 +438,7 @@ struct Model
   std::array<bool, 6> services{};
   std::vector<int>    gallery;
   std::vector<string> actions() const;
+  std::vector<string> gameActions() const;
   int                 programme(int channel, int time) const;
   string              station(int id) const;
   int                 large(int id) const;
@@ -437,6 +461,10 @@ struct Model
   std::vector<Choice>           options() const;
 
 private:
+  void beginGameSetup();
+  void gameSetupKey(const string& key, bool ok, bool back);
+  void gameAction();
+  bool directGameInput() const;
   void selectTab(int section);
   void channelKey(const string& k, bool ok, bool back);
   void tune(int index);

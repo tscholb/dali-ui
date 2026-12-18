@@ -23,7 +23,7 @@ enum class Layer
 class TextureBudget
 {
 public:
-  void add(const void* handle, double bytes, Layer layer);
+  void add(const void* handle, double bytes, Layer layer, GamePart part = GamePart::None);
   void summarize(Stats& out) const;
 
 private:
@@ -31,13 +31,23 @@ private:
   {
     double bytes;
     Layer  layer;
+    GamePart part;
+    bool setupArt;
   };
   std::unordered_map<const void*, Entry> textures;
 };
 
 void readProcessMemory(Stats& out);
 void writeTabStats(std::ostream& out, const Stats& stats);
-inline constexpr char tabColumns[] = ",keep_tabs,hidden_tabs,hidden_views,hidden_tab_mib,reused_tab_views";
+inline constexpr char tabColumns[] = ",keep_tabs,hidden_tabs,hidden_views,hidden_tab_mib,reused_tab_views"
+                                     ",game_entry,game_phase,game_setup_mib,game_backdrop_mib,game_cards_mib,game_devices_mib,game_shared_mib,game_art_bound_mib";
+
+struct Step
+{
+  const char* key;
+  const char* point;
+  const char* marker = nullptr;
+};
 
 class Measurement
 {
@@ -49,7 +59,7 @@ public:
     Done,
     Error
   };
-  void start(const char* path, bool mock, bool tabTour);
+  void start(const char* path, bool mock, bool tabs, bool gaming, bool includeSetup);
   bool active() const
   {
     return output.is_open();
@@ -65,7 +75,7 @@ private:
   Clock::time_point begin;
   size_t            step    = 0;
   bool              mock    = false;
-  bool              tabTour = false;
+  std::vector<Step> route;
   unsigned          samples = 0, stable = 0;
   double            readyMs = -1., peak = 0., peakRss = -1.;
 };

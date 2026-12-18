@@ -12,11 +12,23 @@ namespace TvHome
 namespace
 {
 // Fixed names only. Never serialize arbitrary input, search queries, URLs or file names.
-struct Step
-{
-  const char* key;
-  const char* point;
-  const char* marker = nullptr;
+constexpr Step gameIntro[] = {
+  {"F7", "game_welcome", "setupTitle0"},
+  {"Return", "game_controller", "setupTitle1"},
+  {"Return", "game_preference", "setupTitle2"},
+};
+constexpr Step gameVisits[] = {
+  {"Home", "game_exit", "promptBrand"},
+  {"F7", "game_reentry", "gameTint"},
+  {"Right", "game_card", "gameTint"},
+  {"Return", "game_detail", "gamePreview"},
+  {"Right", "game_preview_button", "gamePreview"},
+  {"Return", "game_preview", "fullPicture"},
+  {"Escape", "game_card_back", "gameTint"},
+  {"Down", "game_devices", "gameTint"},
+  {"Return", "game_settings", "optionFocus"},
+  {"Escape", "game_settings_back", "gameTint"},
+  {"Home", "final_home", "promptBrand"},
 };
 constexpr Step mainRoute[] = {
   {"Home", "home", "banner"},
@@ -143,10 +155,12 @@ void readProcessMemory(Stats& out)
   }
 }
 
-void TextureBudget::add(const void* handle, double bytes, Layer layer)
+void TextureBudget::add(const void* handle, double bytes, Layer layer, GamePart part)
 {
-  auto [it, inserted] = textures.try_emplace(handle, Entry{bytes, layer});
+  auto [it, inserted] = textures.try_emplace(handle, Entry{bytes, layer, part, part == GamePart::SetupArt});
+  if(part == GamePart::SetupArt) it->second.setupArt = true;
   if(!inserted && it->second.layer != layer) it->second.layer = Layer::Shared;
+  if(!inserted && it->second.part != part) it->second.part = GamePart::Shared;
 }
 
 void TextureBudget::summarize(Stats& out) const
@@ -157,6 +171,17 @@ void TextureBudget::summarize(Stats& out) const
     const auto&  entry = pair.second;
     const double mib   = entry.bytes / 1048576.;
     out.pixelMiB += mib;
+    if(entry.setupArt) out.gameArtBoundMiB += mib;
+    // This is a second partition, not extra bytes to add to the layer totals.
+    switch(entry.part)
+    {
+      case GamePart::SetupArt: out.gameSetupMiB += mib; break;
+      case GamePart::Backdrop: out.gameBackdropMiB += mib; break;
+      case GamePart::Cards: out.gameCardsMiB += mib; break;
+      case GamePart::Devices: out.gameDevicesMiB += mib; break;
+      case GamePart::Shared: out.gameSharedMiB += mib; break;
+      case GamePart::None: break;
+    }
     switch(entry.layer)
     {
       case Layer::Front:
@@ -187,13 +212,26 @@ void TextureBudget::summarize(Stats& out) const
 void writeTabStats(std::ostream& out, const Stats& stats)
 {
   out << ',' << stats.keepTabs << ',' << stats.hiddenTabs << ',' << stats.hiddenViews
-      << ',' << stats.hiddenTabMiB << ',' << stats.reusedTabViews;
+      << ',' << stats.hiddenTabMiB << ',' << stats.reusedTabViews
+      << ',' << stats.gameEntry << ',' << stats.gamePhase << ',' << stats.gameSetupMiB << ',' << stats.gameBackdropMiB
+      << ',' << stats.gameCardsMiB << ',' << stats.gameDevicesMiB << ',' << stats.gameSharedMiB << ',' << stats.gameArtBoundMiB;
 }
 
-void Measurement::start(const char* path, bool isMock, bool tabs)
+void Measurement::start(const char* path, bool isMock, bool tabs, bool gaming, bool includeSetup)
 {
   mock = isMock;
-  tabTour = tabs;
+  if(tabs && gaming) throw std::runtime_error("Choose one measurement route");
+  if(gaming)
+  {
+    route.push_back({"Home", "game_before", "promptBrand"});
+    if(includeSetup) route.insert(route.end(), std::begin(gameIntro), std::end(gameIntro));
+    route.push_back({includeSetup ? "Return" : "F7", "game_enter", "gameTint"});
+    route.insert(route.end(), std::begin(gameVisits), std::end(gameVisits));
+  }
+  else if(tabs)
+    route.assign(std::begin(tabRoute), std::end(tabRoute));
+  else
+    route.assign(std::begin(mainRoute), std::end(mainRoute));
   output.open(path);
   if(!output) throw std::runtime_error("Cannot open measurement CSV");
   output << "runtime,width,height,step,checkpoint,key,status,samples,elapsed_ms,ready_observed_ms,"
@@ -207,12 +245,12 @@ void Measurement::start(const char* path, bool isMock, bool tabs)
 
 const char* Measurement::key() const
 {
-  return (tabTour ? tabRoute : mainRoute)[step].key;
+  return route.at(step).key;
 }
 
 const char* Measurement::marker() const
 {
-  return (tabTour ? tabRoute : mainRoute)[step].marker;
+  return route.at(step).marker;
 }
 
 Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, int height, bool matched, const TvDemo::TextureStats& textures, bool immediate)
@@ -230,7 +268,7 @@ Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, 
   const char* status = settled ? "settled" : "timeout";
   if(!matched) status = "wrong_screen";
   if(s.failed) status = "failed";
-  const auto& current = (tabTour ? tabRoute : mainRoute)[step];
+  const auto& current = route.at(step);
   output << (mock ? "mock" : "window") << ',' << width << ',' << height << ',' << step
          << ',' << current.point << ',' << current.key << ',' << status << ',' << samples << ',' << ms << ',' << readyMs
          << ',' << s.ready << ',' << s.total << ',' << s.pending << ',' << s.failed << ',' << s.coveredImages
@@ -246,7 +284,7 @@ Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, 
     std::cerr << "Measurement failed at " << current.point << ": " << (output ? status : "write error") << '\n';
     return Result::Error;
   }
-  if(++step == (tabTour ? std::size(tabRoute) : std::size(mainRoute)))
+  if(++step == route.size())
   {
     std::cout << "PASS: " << step << " measured checkpoints (" << (mock ? "mock" : "window") << ")\n";
     return Result::Done;

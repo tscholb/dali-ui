@@ -149,6 +149,13 @@ struct Screen
   void guide();
   void hub();
   void heroPanel();
+  void gamingHub();
+  void gameSetup();
+  void markGamePart(size_t first, GamePart part)
+  {
+    for(size_t i = first; i < elements.size(); ++i)
+      elements[i].gamePart = part;
+  }
   void art();
   void appStore();
   void storeRow(int index, float y, bool warm = false);
