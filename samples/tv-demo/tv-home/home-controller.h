@@ -63,10 +63,30 @@ public:
   bool QuitRequested() const { return quitReason != nullptr; }
   void Dispatch(const std::string& key)
   {
+    const bool wasOpen = model.setup.page != GameSetup::Closed;
     if(!model.key(key))
     {
       RequestQuit("home_back");
       return;
+    }
+    // Teardown must not depend on a successful layout or a drawable parent.
+    if(wasOpen && model.setup.page == GameSetup::Closed)
+    {
+      const auto heldPasses = RemoveSetupViews();
+      if(memoryLog)
+      {
+        const auto size = window.GetPositionSize();
+        const bool drawable = size.width > 0 && size.height > 0;
+#ifdef TV_DEMO_TIZEN
+        DALI_LOG_RELEASE_INFO("[HomeSetup] entry=%s phase=%s drawable=%d held_blur_tasks=%u\n",
+                              model.gameEntryName(), model.gamePhase(), int(drawable), heldPasses);
+#else
+        std::clog << "[HomeSetup] entry=" << model.gameEntryName() << " phase=" << model.gamePhase()
+                  << " drawable=" << drawable << " held_blur_tasks=" << heldPasses << '\n';
+#endif
+      }
+      if(setupWindow) ScheduleWindowClose();
+      else if(Adaptor::IsAvailable()) Adaptor::Get().RequestProcessEventsAndUpdate();
     }
     Render(key);
   }
@@ -222,7 +242,7 @@ private:
     retiredWindow = WeakHandle<Window>(child);
     child.Reset();
     TraceWindow("closed");
-    FlushSetupChanges();
+    if(Adaptor::IsAvailable()) Adaptor::Get().RequestProcessEventsAndUpdate();
   }
 
   void ScheduleWindowClose()
@@ -238,15 +258,6 @@ private:
     }
   }
 
-  // ImageUrl removal is processed after events. Keep the surviving surface
-  // updating briefly for render-side discards even when the hub is static.
-  void FlushSetupChanges()
-  {
-    if(!Adaptor::IsAvailable()) return;
-    window.KeepRendering(.1f);
-    Adaptor::Get().RequestProcessEventsAndUpdate();
-  }
-
   enum class SetupTexture { File, Generated, Blur };
   struct RetiredTexture
   {
@@ -254,50 +265,80 @@ private:
     SetupTexture kind;
   };
 
-  void WatchSetupTextures(Actor actor, SetupTexture kind)
+  void WatchSetupTexture(Dali::Texture& texture, SetupTexture kind)
   {
-    TvDemo::VisitTextures(actor, [&](Dali::Texture& texture)
-    {
-      retiredTextures.insert_or_assign(texture.GetObjectPtr(), RetiredTexture{WeakHandle<Dali::Texture>(texture), kind});
-    });
-    // The effect's renderer reads the final output, its internal actors
-    // read the intermediate targets. Ignore unrelated tasks on this window.
-    if(kind == SetupTexture::Blur)
-      for(uint32_t i = 0; i < actor.GetChildCount(); ++i) WatchSetupTextures(actor.GetChildAt(i), kind);
+    retiredTextures.insert_or_assign(texture.GetObjectPtr(), RetiredTexture{WeakHandle<Dali::Texture>(texture), kind});
   }
 
-  void ReleaseSetupBlur()
+  unsigned DetachSetupView(Node& node)
   {
-    auto blur = nodes.find("setupBlur");
-    if(blur != nodes.end())
+    unsigned heldPasses = 0;
+    if(node.spec.kind == Kind::Blur)
     {
-      WatchSetupTextures(blur->second.view, SetupTexture::Blur);
-      blur->second.view.ClearRenderEffect();
+      // Only the backward passes owned by this blur view. A task handle
+      // can outlive ClearRenderEffect and still own its framebuffer.
+      Dali::Vector<Dali::RenderTask> passes;
+      node.view.GetImplementation().GetOffScreenRenderTasks(passes, false);
+      std::vector<WeakHandle<Dali::RenderTask>> watched;
+      for(auto& pass : passes)
+      {
+        auto buffer = pass.GetFrameBuffer();
+        if(!buffer) continue;
+        auto colour = buffer.GetColorTexture();
+        if(colour) WatchSetupTexture(colour, SetupTexture::Blur);
+        watched.emplace_back(pass);
+      }
+      passes.Clear();
+      node.view.ClearRenderEffect();
+      for(const auto& weak : watched)
+      {
+        auto task = weak.GetHandle();
+        if(!task || !task.GetFrameBuffer()) continue;
+        ++heldPasses;
+        task.SetFrameBuffer({});
+      }
     }
+    if(node.spec.kind == Kind::Image)
+    {
+      auto image = ImageView::DownCast(node.view);
+      if(node.spec.gamePart == GamePart::SetupArt)
+      {
+        if(!node.spec.generatedLayer()) image.ResourceReadySignal().Disconnect(this, &HomeController::PhotoReady);
+        TvDemo::VisitTextures(image, [&](Dali::Texture& texture)
+        {
+          WatchSetupTexture(texture, node.spec.generatedLayer() ? SetupTexture::Generated : SetupTexture::File);
+        });
+      }
+      // Let DETACHED release the visual before dropping the URL attachment.
+      image.Unparent();
+      image.SetResourceUrl(Dali::String{});
+    }
+    else node.view.Unparent();
+    return heldPasses;
   }
 
-  void ReleaseSetupArt(Node& node)
+  unsigned RemoveSetupViews()
   {
-    if(node.spec.gamePart != GamePart::SetupArt) return;
-    auto image = ImageView::DownCast(node.view);
-    WatchSetupTextures(image, node.spec.generatedLayer() ? SetupTexture::Generated : SetupTexture::File);
-    // DETACHED only governs the visual. Drop the ImageUrl attachment too,
-    // even when something else still holds the detached ImageView.
-    image.SetResourceUrl(Dali::String{});
+    unsigned heldPasses = 0;
+    // Reverse draw order releases the blur before its sources. Include
+    // diagnostics attached to the child, never the hub or retained tabs.
+    for(auto it = drawOrder.rbegin(); it != drawOrder.rend(); ++it)
+    {
+      auto found = nodes.find(*it);
+      if(found == nodes.end()) continue;
+      auto& node = found->second;
+      if(!node.spec.setupContent && !node.spec.setupWindow) continue;
+      heldPasses += DetachSetupView(node);
+      nodes.erase(found);
+    }
+    return heldPasses;
   }
 
   void Terminate(Application)
   {
     TraceWindow("terminate");
     CancelWindowClose();
-    ReleaseSetupBlur();
-    for(auto& [name, node] : nodes)
-    {
-      ReleaseSetupArt(node);
-      if(!node.spec.setupWindow) continue;
-      node.view.Unparent();
-      node.view.Reset();
-    }
+    RemoveSetupViews();
     if(setupWindow)
     {
       setupWindow.KeyEventSignal().Disconnect(this, &HomeController::Key);
@@ -611,23 +652,17 @@ private:
       crossfade.Reset();
       ReleaseBanner();
     }
-    // Only outgoing nodes remain here. Stop all blur passes while their
-    // source actors and scene are still attached, before releasing the URLs.
-    const bool closingSetup = nodes.count("setupBase") != 0;
-    ReleaseSetupBlur();
     // Iterate in the old draw order, not map order. A fading image must
     // stay behind its caption and in front of its own border.
     for(const auto& name : drawOrder)
     {
       auto old = nodes.find(name);
       if(old == nodes.end()) continue;
-      ReleaseSetupArt(old->second);
-      motion.Remove(old->second, model.immediate);
+      if(old->second.spec.setupContent) DetachSetupView(old->second);
+      else motion.Remove(old->second, model.immediate);
     }
     nodes.swap(next);
     next.clear();
-    if(!separate && setupWindow) ScheduleWindowClose();
-    else if(closingSetup) FlushSetupChanges();
     previousX = ox;
     previousY = oy;
     // Keep matching ImageView handles alive across focus changes instead of reloading the page.

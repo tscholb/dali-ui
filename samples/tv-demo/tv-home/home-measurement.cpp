@@ -29,7 +29,20 @@ constexpr Step gameCancel[] = {
   {"Escape", "game_cancelled", "gameTint", Step::Timing::FirstSample},
   {"", "game_cancel_tab", "gameTint"},
   {"", "game_cancel_5s", "gameTint", Step::Timing::AfterFiveSeconds},
-  {"Home", "final_home", "promptBrand"},
+};
+// Reopen from the same tab. Take the idle sample before any navigation
+// can trigger extra work, then restore the original tab focus for comparison.
+constexpr Step gameComplete[] = {
+  {"Return", "game_reopen", "setupTitle0"},
+  {"Return", "game_controller", "setupTitle1"},
+  {"Right", "game_connect", "setupTitle1"},
+  {"Return", "game_preference", "setupTitle2"},
+  {"Right", "game_select", "setupTitle2"},
+  {"Return", "game_closed", "gameTint", Step::Timing::FirstSample},
+  {"", "game_enter", "gameTint"},
+  {"", "game_enter_5s", "gameTint", Step::Timing::AfterFiveSeconds},
+  {"Up", "game_banner", "gameTint"},
+  {"Up", "game_return_tab", "gameTint"},
 };
 constexpr Step gameVisits[] = {
   {"Home", "game_exit", "promptBrand"},
@@ -242,12 +255,14 @@ void writeTabStats(std::ostream& out, const Stats& stats)
 void Measurement::start(const char* path, bool isMock, bool tabs, const string& gaming, bool includeSetup)
 {
   mock = isMock;
-  if(gaming != "0" && gaming != "1" && gaming != "cancel") throw std::runtime_error("Invalid TV_HOME_MEASURE_GAMING");
+  if(gaming != "0" && gaming != "1" && gaming != "cancel" && gaming != "cycle") throw std::runtime_error("Invalid TV_HOME_MEASURE_GAMING");
   if(tabs && gaming != "0") throw std::runtime_error("Choose one measurement route");
-  if(gaming == "cancel")
+  if(gaming == "cancel" || gaming == "cycle")
   {
     if(!includeSetup) throw std::runtime_error("Gaming cancellation requires a setup screen");
     route.assign(std::begin(gameCancel), std::end(gameCancel));
+    if(gaming == "cycle") route.insert(route.end(), std::begin(gameComplete), std::end(gameComplete));
+    route.push_back({"Home", "final_home", "promptBrand"});
   }
   else if(gaming == "1")
   {

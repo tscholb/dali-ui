@@ -320,6 +320,7 @@ struct Element
   // Focus is a render transform. Keep the underlying decode and layout sizes stable.
   float zoom = 1, centerX = 0, centerY = 0;
   GamePart gamePart = GamePart::None;
+  bool     setupContent = false;
   bool     setupWindow = false;
   bool generatedLayer() const { return gamePart == GamePart::SetupArt && id < 0; }
   float drawX() const

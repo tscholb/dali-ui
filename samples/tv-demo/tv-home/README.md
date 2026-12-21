@@ -139,6 +139,8 @@ demo=./samples/tv-demo/tv-home/run.sh
 "$demo" --measure --gaming --mock --game-layers=0 --game-blur
 "$demo" --measure --gaming --mock --game-entry=window --game-layers=4 --game-blur
 "$demo" --measure --gaming-cancel --mock --game-entry=window --game-layers=4 --game-blur
+"$demo" --measure --gaming-cycle --mock
+"$demo" --measure --gaming-cycle --mock --game-entry=window --game-blur
 "$demo" --measure --gaming --mock --game-entry=off
 ```
 
@@ -153,7 +155,11 @@ demo=./samples/tv-demo/tv-home/run.sh
 - `[HomeWindow]`에서 `close_queued` → `close_begin` → `closed`와 `phase=hub quit=none`을 확인합니다. 샘플이 종료를 요청하면 `quit_requested`와 사유를 기록합니다. 자동 측정의 마지막 `measurement_done`은 정상 종료입니다.
 - **Esc 취소**는 `--measure --gaming-cancel`로 측정합니다. 게임 탭 미리보기(`game_tab`) → Enter → 시작하기에서 Esc → 첫 표본(`game_cancelled`) → 안정화(`game_cancel_tab`) → 5초 후(`game_cancel_5s`)를 비교합니다. 앱 직접 실행 시 `TV_HOME_MEASURE_GAMING=cancel`과 `TV_HOME_MEASURE` 경로를 지정합니다. 안내가 없는 `off`와 `legacy`는 제외합니다. 수동 조작에서 선호 게임 화면의 Esc는 한 단계씩 돌아가므로 취소까지 세 번 누릅니다.
 - **Enter 완료**는 `--measure --gaming`으로 F7과 기본 선택을 사용합니다. 같은 탭 유지 조건으로 `--game-entry=off`의 `game_enter`와 `window`의 `game_enter_5s`를 비교합니다. 허브 배경·카드·기기는 완료 후에도 표시되므로 허브 전체 용량을 안내 잔류량으로 해석하지 않습니다.
-- 안내를 닫을 때 블러를 먼저 해제하고 안내 이미지 URL을 비웁니다. 정지 화면에서도 지연된 정리가 진행되도록 기본 창에 0.1초간 추가 렌더링을 요청합니다. 아래 값은 제거 직전 연결돼 있던 DALi 객체를 약한 참조로 추적합니다.
+- **같은 탭에서 두 경로 비교**는 `--measure --gaming-cycle`로 실행합니다. 앱 직접 실행 시 `TV_HOME_MEASURE_GAMING=cycle`과 쓰기 가능한 `TV_HOME_MEASURE` 경로를 지정합니다. Esc 취소 5초 후 다시 진입하고 연결하기와 두 번째 취향을 선택합니다. Enter 완료 후 입력 없이 5초를 기다린 뒤 ↑ 두 번으로 게임 탭에 복귀합니다. 탭 유지·해상도·카탈로그 설정은 고정합니다.
+  - `game_tab`, `game_cancel_5s`, `game_return_tab`은 같은 탭 포커스입니다. 세 지점의 `tex_live_B`와 `pixel_mib`를 비교합니다. `game_enter_5s`는 카드에 포커스가 있어 텍스트와 포커스 표시가 다를 수 있습니다.
+  - `game_enter_5s`에서 남아 있던 텍스처가 `game_return_tab`에서만 사라진다면 추가 입력 전후의 차이를 기록합니다. 측정 실행의 PASS는 경로를 정상적으로 마쳤다는 의미입니다.
+
+안내 종료 시 화면 배치를 기다리지 않고 안내 뷰를 분리합니다. 안내 전용 블러 작업에서 프레임버퍼를 분리하고 이미지 뷰를 트리에서 뺀 뒤 URL을 비웁니다. 보조 창은 키 처리 후 닫습니다. `--memory-log` 또는 자동 측정의 `[HomeSetup]`에서 `drawable=0`이면 종료 시 기본 창의 너비나 높이가 0입니다. `held_blur_tasks`는 효과를 제거했을 때 여전히 프레임버퍼를 갖고 있어 직접 연결을 끊은 작업 수입니다. 아래 값은 제거 직전 연결돼 있던 DALi 객체를 약한 참조로 추적합니다.
 
 | 로그·CSV 열 | 해석 |
 |---|---|
@@ -161,7 +167,7 @@ demo=./samples/tv-demo/tv-home/run.sh
 | `game_retired_live` | 생성 레이어의 살아 있는 텍스처 수 |
 | `game_retired_art_mib` | 현재 이미지·그라디언트에 쓰이지 않지만 살아 있는 안내 그림. 파일과 생성 레이어 포함 |
 | `game_reused_art_mib` | 현재 화면, 숨긴 탭, 미리 읽기, 전환 중인 뷰 등에서도 사용하는 안내 그림. `pixel_mib`에 포함 |
-| `game_retired_blur_mib` | 제거한 블러의 중간·출력 렌더러에서 관측한 텍스처 중 살아 있는 용량 |
+| `game_retired_blur_mib` | 제거한 블러 작업의 중간·출력 색상 텍스처 중 살아 있는 용량 |
 
 5초 후에도 `game_retired_art_mib`나 `game_retired_blur_mib`가 남으면 해당 객체의 참조를 확인합니다. `game_reused_art_mib`가 남으면 `--keep-tabs`를 끄고 같은 경로로 비교합니다. 이 값들은 GPU 할당량, 창 표면, 드라이버 내부의 해제 완료 시점을 보여 주지 않습니다. 같은 PID의 GPU 프로파일러와 `tex_live_B` 변화량을 함께 확인합니다.
 
@@ -395,7 +401,7 @@ TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-demo/tv-home/run.sh
 ./samples/tv-demo/tv-home/run.sh --mock /tmp/game-skip.csv --game-entry=window --game-layers=4 --game-blur --game-shared
 ```
 
-위 두 보조 창 검사 모두 Esc 취소, 닫기 직전 재진입, Home 복귀를 확인합니다. 첫 취소 때 그림과 블러 텍스처를 한 프레임 더 보유해 잔류 추적이 동작하는지 검사합니다. 이어서 게임 탭에서 선호 게임까지 진입한 뒤 Esc 세 번으로 취소하는 동작을 두 차례 반복합니다. 매번 모의 GL의 텍스처 개수가 진입 전과 같아야 합니다. 마지막에는 컨트롤러와 취향을 변경하고 독립 레이어에서는 완료를, 공유 모드에서는 건너뛰기를 실행합니다. `--measure --gaming`은 공유 여부와 무관하게 같은 순서로 완료까지 진행합니다.
+위 두 보조 창 검사 모두 Esc 취소, 닫기 직전 재진입, Home 복귀를 확인합니다. 첫 취소 때 그림과 블러 텍스처를 한 프레임 더 보유해 잔류 추적이 동작하는지 검사합니다. 블러 작업 핸들을 계속 보유해도 프레임버퍼 연결이 끊어져야 합니다. 이어서 게임 탭에서 선호 게임까지 진입한 뒤 Esc 세 번으로 취소하는 동작을 두 차례 반복합니다. 매번 모의 GL의 텍스처 개수가 진입 전과 같아야 합니다. 마지막에는 컨트롤러와 취향을 변경하고 독립 레이어에서는 완료를, 공유 모드에서는 건너뛰기를 실행합니다. 두 번째 취소와 마지막 완료·건너뛰기는 기본 창을 0×0으로 만든 뒤 크기를 복원하기 전에 자원 해제를 검사합니다. 모의 CSV에서 키가 빈 행은 복원 후 추가 입력 없이 측정한 값입니다.
 
 `--mock`은 16ms씩 테스트 시간을 진행하면서 포커스 확대, 행 이동, 연속 입력, 이전 뷰 분리와 미리 읽은 뷰의 재사용을 확인합니다. 채널 버튼의 짧게 누르기와 길게 누르기, 채널 미리보기 해제, 앱 정렬과 PIN 확인, USB 미리보기 전후의 목록 복귀, 프로필 이름 입력과 재로그인, 계정 전환 후 최근 시청 카드 복원도 검사합니다. 이어서 검색한 방송 재개, 화면 공유 승인, 멀티뷰 두 가지 크기 정책, 사진 전송과 테두리 및 감상 기록을 검사합니다.
 

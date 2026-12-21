@@ -14,7 +14,7 @@ From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-demo/tv-home/run.sh --test                   Model checks without a display
   ./samples/tv-demo/tv-home/run.sh --audit decode.csv       Decode the active catalog
   ./samples/tv-demo/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
-  ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming|--gaming-cancel] [--keep-tabs]
+  ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming|--gaming-cancel|--gaming-cycle] [--keep-tabs]
   ./samples/tv-demo/tv-home/run.sh --measure --gaming --game-entry=overlay --mock
         --game-entry=overlay|window|plain|solo|off|legacy (default overlay, window opens a second 1920x1080 window)
         --game-layers=0|1|2|4|8 (default 1), --game-shared repeats the first artwork
@@ -25,6 +25,7 @@ Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
         V keep visited tab views attached but hidden (--keep-tabs at startup)
         --measure --tabs runs two round trips across all six tabs
         --measure --gaming-cancel compares the Game tab before setup and after Escape
+        --measure --gaming-cycle also reopens setup, completes it and restores tab focus
         E fit unshared guide previews only (D takes priority)
         T toggle motion   R release old rows immediately or after scrolling
         Up twice for tabs   P preload   B tour   Home reset   Q quit   F1 guide
@@ -82,13 +83,13 @@ if [[ ${1:-} == --measure ]]; then
       --uhd) width=3840 ;;
       --immediate) export TV_HOME_MEASURE_IMMEDIATE=1 ;;
       --tabs) export TV_HOME_MEASURE_TABS=1 ;;
-      --gaming|--gaming-cancel)
+      --gaming|--gaming-cancel|--gaming-cycle)
         if [[ $TV_HOME_MEASURE_GAMING != 0 ]]; then echo 'Choose one gaming route.' >&2; exit 2; fi
-        if [[ $option == --gaming-cancel ]]; then export TV_HOME_MEASURE_GAMING=cancel
+        if [[ $option == --gaming-* ]]; then export TV_HOME_MEASURE_GAMING=${option#--gaming-}
         else export TV_HOME_MEASURE_GAMING=1; fi ;;
       --game-*) game_option "$option" ;;
       --keep-tabs) export TV_HOME_KEEP_TABS=1 ;;
-      *) echo 'Use --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming|--gaming-cancel] [--game-entry=MODE] [--game-layers=N] [--game-shared] [--game-blur[=FACTOR]] [--keep-tabs]' >&2; exit 2 ;;
+      *) echo 'Use --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming|--gaming-cancel|--gaming-cycle] [--game-entry=MODE] [--game-layers=N] [--game-shared] [--game-blur[=FACTOR]] [--keep-tabs]' >&2; exit 2 ;;
     esac
   done
   if [[ $TV_HOME_MEASURE_TABS == 1 && $TV_HOME_MEASURE_GAMING != 0 ]]; then

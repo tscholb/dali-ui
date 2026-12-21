@@ -198,6 +198,7 @@ void Model::gameAction()
 void Screen::gameSetup()
 {
   // Opaque even in plain mode. Never tag these transient views as tab content.
+  const auto            first          = elements.size();
   const auto&           setup          = m.setup;
   const int             step           = int(setup.page) - 1;
   constexpr unsigned    violet         = 0xc6afff;
@@ -244,6 +245,7 @@ void Screen::gameSetup()
   }
   text("setupHint", 114, 931, 1320, 53, step == 2 ? "←  →   취향 선택      Enter   완료      Esc   이전" : "←  →   항목 이동      Enter   선택      Esc   뒤로", 24, 0xd9cfea);
   text("setupDemo", 114, 987, 1080, 40, "데모   ·   기기 연결과 설정은 이번 실행에만 적용됩니다.", 20, quiet);
+  for(auto i = first; i < elements.size(); ++i) elements[i].setupContent = true;
 }
 
 void Screen::gamingHub()

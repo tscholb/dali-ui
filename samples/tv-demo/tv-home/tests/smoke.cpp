@@ -88,7 +88,7 @@ int main(int argc, char** argv)
     {
       using Clock = std::chrono::steady_clock;
       const auto begin = Clock::now();
-      send(key);
+      if(!key.empty()) send(key);
       const auto limit = begin + std::chrono::seconds(20);
       double readyMs = -1.;
       int           stable = 0, frames = 0, retiring = 0;
@@ -321,15 +321,20 @@ int main(int argc, char** argv)
         };
         auto cancelled = weakInput();
         std::vector<Dali::WeakHandle<Dali::Texture>> targets;
+        std::vector<Dali::RenderTask> delayedTasks;
         std::vector<Dali::Texture> held;
         auto watchBlur = [&](bool retain)
         {
           targets.clear();
+          delayedTasks.clear();
           auto tasks = controller.InputWindow().GetRenderTaskList();
           for(uint32_t i = 0; i < tasks.GetTaskCount(); ++i)
           {
             auto buffer = tasks.GetTask(i).GetFrameBuffer();
             if(!buffer) continue;
+            // A removed task can outlive its window or effect. Holding it
+            // must not keep the blur framebuffer alive after dismissal.
+            delayedTasks.push_back(tasks.GetTask(i));
             auto attachment = buffer.GetColorTexture();
             if(attachment) targets.emplace_back(attachment);
             if(attachment && retain) held.push_back(attachment);
@@ -366,6 +371,8 @@ int main(int argc, char** argv)
         const auto afterEscape = run("Escape", [&](int frameNumber, const TvHome::Stats& sample)
         {
           if(frameNumber != 1) return;
+          for(auto& task : delayedTasks)
+            if(task.GetFrameBuffer()) throw std::runtime_error("Cancelled blur task retained its framebuffer");
           if(std::abs(sample.gameRetiredBlurMiB - first.offscreenMiB) > 1e-6 ||
              std::abs(sample.gameRetiredArtMiB + sample.gameReusedArtMiB - first.gameArtBoundMiB) > 1e-6 ||
              sample.gameRetiredLive != first.generatedLayers)
@@ -404,6 +411,21 @@ int main(int argc, char** argv)
         auto& gl = harness.GetGlAbstraction();
         for(int i = 0; i < 4; ++i) frame(16);
         const auto tabTextures = gl.GetNumGeneratedTextures();
+        auto dismissWithoutLayout = [&](const std::string& key)
+        {
+          auto mainWindow = harness.GetWindow();
+          const auto bounds = mainWindow.GetPositionSize();
+          mainWindow.SetPositionSize(Dali::PositionSize(0, 0, 0, 0));
+          send(key);
+          for(int i = 0; i < 4; ++i) frame(16);
+          const auto paused = controller.Probe(false);
+          if(secondary || controller.InputWindow() != mainWindow || paused.gameWindowW || paused.gameWindowClosing ||
+             paused.gameLayers || paused.gameBlur || paused.offscreenTextures || paused.gameRetiredLive ||
+             paused.gameRetiredWindow || paused.gameRetiredArtMiB || paused.gameRetiredBlurMiB || controller.QuitRequested())
+            throw std::runtime_error("Setup cleanup waited for a non-empty window after " + key);
+          mainWindow.SetPositionSize(bounds);
+          return run(""); // settle the restored scene without another key
+        };
         for(int pass = 0; pass < 2; ++pass)
         {
           const auto welcome = run("Return");
@@ -413,7 +435,7 @@ int main(int argc, char** argv)
           run("Return");
           if(std::string(run("Escape").gamePhase) != "controller" || std::string(run("Escape").gamePhase) != "welcome")
             throw std::runtime_error("Escape skipped a setup page");
-          const auto tab = run("Escape");
+          const auto tab = pass ? dismissWithoutLayout("Escape") : run("Escape");
           for(int i = 0; i < 4; ++i) frame(16);
           if(std::string(tab.gamePhase) != "tab" || tab.gameRetiredArtMiB || tab.gameRetiredBlurMiB ||
              tab.gameRetiredWindow || tab.offscreenTextures || gl.GetNumGeneratedTextures() != tabTextures)
@@ -451,11 +473,13 @@ int main(int argc, char** argv)
           run("Right");
         }
         if(game.gameBlur) watchBlur(false);
-        const auto closed = run("Return");
+        const auto closed = dismissWithoutLayout("Return");
         if(closed.gameLayers || closed.offscreenTextures || closed.gameRetiredLive || closed.gameWindowClosing ||
            closed.gameRetiredArtMiB || closed.gameRetiredBlurMiB || closed.gameRetiredWindow ||
            secondary || (separate && completed.GetHandle()))
           throw std::runtime_error("Dismissed setup retained a window, artwork or blur");
+        for(auto& task : delayedTasks)
+          if(task.GetFrameBuffer()) throw std::runtime_error("Completed blur task retained its framebuffer");
         for(const auto& target : targets)
           if(target.GetHandle()) throw std::runtime_error("Completed setup retained a colour attachment");
         for(const auto& texture : generated)
