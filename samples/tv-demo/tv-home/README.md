@@ -138,19 +138,32 @@ demo=./samples/tv-demo/tv-home/run.sh
 "$demo" --measure --gaming --mock --game-entry=window --game-layers=0
 "$demo" --measure --gaming --mock --game-layers=0 --game-blur
 "$demo" --measure --gaming --mock --game-entry=window --game-layers=4 --game-blur
+"$demo" --measure --gaming-cancel --mock --game-entry=window --game-layers=4 --game-blur
+"$demo" --measure --gaming --mock --game-entry=off
 ```
 
 - `game_before`와 `game_welcome`을 비교합니다. `game_layers`는 현재 안내 그림 뷰 수, `game_generated_layers`는 생성한 레이어 수, `game_art_textures`는 연결된 고유 텍스처 수입니다. `game_shared`는 같은 URL 사용 여부, `game_blur`는 활성 배율입니다. `game_window_w`와 `game_window_h`는 보조 창이 보고한 크기이며 닫히면 0입니다.
 - `offscreen_textures`와 `offscreen_mib`는 두 창의 렌더 작업에 연결된 고유 색상 텍스처 개수와 픽셀 용량 추정치입니다. 블러 중간 버퍼를 포함합니다. 깊이·스텐실과 창 표면은 제외합니다. `pixel_mib`와 별도로 표시하며 `tex_live_B`에는 중복될 수 있으므로 더하지 마세요. M으로 화면에서도 확인할 수 있습니다.
 - 마지막 Enter 직후 첫 표본은 `game_closed`이며 `status=snapshot`입니다. 같은 입력에서 안정화한 `game_enter`, 5초 경과 후의 `game_enter_5s`까지 추가 키 입력 없이 기록합니다. 세 행의 경과·준비 시간은 마지막 Enter 기준이며 피크는 각 구간별로 나뉩니다. 모의 창에서 5초는 16ms씩 진행하는 테스트 시간입니다. `elapsed_ms`는 실제 경과 시간입니다.
 
-### 안내 완료 후 복귀와 텍스처 해제 확인
+### 안내 취소·완료 후 복귀와 텍스처 해제 확인
 
 일반 실행에서 `--memory-log --game-entry=window --game-layers=2`를 사용합니다. 홈에서 ↑ 두 번, → 세 번으로 게임 탭에 이동하고 Enter를 누릅니다. 시작하기 → 컨트롤러 설정에서 연결하기 → 선호 게임에서 다른 항목 선택 → Enter로 완료합니다. 기본 창에 추천 게임이 남고 좌우로 카드를 이동할 수 있어야 합니다. 같은 동작을 4·8장과 `--game-shared`로 반복합니다.
 
 - `[HomeWindow]`에서 `close_queued` → `close_begin` → `closed`와 `phase=hub quit=none`을 확인합니다. 샘플이 종료를 요청하면 `quit_requested`와 사유를 기록합니다. 자동 측정의 마지막 `measurement_done`은 정상 종료입니다.
-- `game_window_closing`은 보조 창 정리 대기 여부입니다. `game_retired_live`는 제거 직전에 생성 레이어에 연결돼 있던 텍스처 중 DALi 객체가 아직 살아 있는 수입니다. 약한 참조로 추적하며 파일 이미지와 블러는 제외합니다. `game_art_textures`는 현재 연결된 수이므로 두 값이 일시적으로 다를 수 있습니다.
-- 완료 직후와 안정화 후, 5초 후의 값을 비교합니다. 안정화 후 두 값이 0인지 확인하고 GPU 프로파일러의 잔류량은 따로 봅니다. `--measure --gaming`은 F7과 기본 선택을 사용하므로 탭부터 직접 조작하는 경로는 일반 실행으로 확인합니다.
+- **Esc 취소**는 `--measure --gaming-cancel`로 측정합니다. 게임 탭 미리보기(`game_tab`) → Enter → 시작하기에서 Esc → 첫 표본(`game_cancelled`) → 안정화(`game_cancel_tab`) → 5초 후(`game_cancel_5s`)를 비교합니다. 앱 직접 실행 시 `TV_HOME_MEASURE_GAMING=cancel`과 `TV_HOME_MEASURE` 경로를 지정합니다. 안내가 없는 `off`와 `legacy`는 제외합니다. 수동 조작에서 선호 게임 화면의 Esc는 한 단계씩 돌아가므로 취소까지 세 번 누릅니다.
+- **Enter 완료**는 `--measure --gaming`으로 F7과 기본 선택을 사용합니다. 같은 탭 유지 조건으로 `--game-entry=off`의 `game_enter`와 `window`의 `game_enter_5s`를 비교합니다. 허브 배경·카드·기기는 완료 후에도 표시되므로 허브 전체 용량을 안내 잔류량으로 해석하지 않습니다.
+- 안내를 닫을 때 블러를 먼저 해제하고 안내 이미지 URL을 비웁니다. 정지 화면에서도 지연된 정리가 진행되도록 기본 창에 0.1초간 추가 렌더링을 요청합니다. 아래 값은 제거 직전 연결돼 있던 DALi 객체를 약한 참조로 추적합니다.
+
+| 로그·CSV 열 | 해석 |
+|---|---|
+| `game_window_closing` / `game_retired_window` | 보조 창 정리 대기 여부 / 정리한 마지막 창의 DALi 객체 생존 여부 |
+| `game_retired_live` | 생성 레이어의 살아 있는 텍스처 수 |
+| `game_retired_art_mib` | 현재 이미지·그라디언트에 쓰이지 않지만 살아 있는 안내 그림. 파일과 생성 레이어 포함 |
+| `game_reused_art_mib` | 현재 화면, 숨긴 탭, 미리 읽기, 전환 중인 뷰 등에서도 사용하는 안내 그림. `pixel_mib`에 포함 |
+| `game_retired_blur_mib` | 제거한 블러의 중간·출력 렌더러에서 관측한 텍스처 중 살아 있는 용량 |
+
+5초 후에도 `game_retired_art_mib`나 `game_retired_blur_mib`가 남으면 해당 객체의 참조를 확인합니다. `game_reused_art_mib`가 남으면 `--keep-tabs`를 끄고 같은 경로로 비교합니다. 이 값들은 GPU 할당량, 창 표면, 드라이버 내부의 해제 완료 시점을 보여 주지 않습니다. 같은 PID의 GPU 프로파일러와 `tex_live_B` 변화량을 함께 확인합니다.
 
 기존 진입 방식은 다음 순서로 비교합니다.
 
@@ -382,7 +395,7 @@ TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-demo/tv-home/run.sh
 ./samples/tv-demo/tv-home/run.sh --mock /tmp/game-skip.csv --game-entry=window --game-layers=4 --game-blur --game-shared
 ```
 
-위 두 보조 창 검사 모두 Esc 취소, 닫기 직전 재진입, Home 복귀를 확인합니다. 이어서 게임 탭으로 들어가 컨트롤러와 취향을 변경합니다. 독립 레이어 검사는 완료를, 공유 검사는 건너뛰기를 실행합니다. 독립 레이어의 뷰 소멸을 일부러 늦춘 상태에서도 텍스처의 약한 참조가 만료되는지 확인합니다. `--measure --gaming`은 공유 여부와 무관하게 같은 순서로 완료까지 진행합니다.
+위 두 보조 창 검사 모두 Esc 취소, 닫기 직전 재진입, Home 복귀를 확인합니다. 첫 취소 때 그림과 블러 텍스처를 한 프레임 더 보유해 잔류 추적이 동작하는지 검사합니다. 이어서 게임 탭에서 선호 게임까지 진입한 뒤 Esc 세 번으로 취소하는 동작을 두 차례 반복합니다. 매번 모의 GL의 텍스처 개수가 진입 전과 같아야 합니다. 마지막에는 컨트롤러와 취향을 변경하고 독립 레이어에서는 완료를, 공유 모드에서는 건너뛰기를 실행합니다. `--measure --gaming`은 공유 여부와 무관하게 같은 순서로 완료까지 진행합니다.
 
 `--mock`은 16ms씩 테스트 시간을 진행하면서 포커스 확대, 행 이동, 연속 입력, 이전 뷰 분리와 미리 읽은 뷰의 재사용을 확인합니다. 채널 버튼의 짧게 누르기와 길게 누르기, 채널 미리보기 해제, 앱 정렬과 PIN 확인, USB 미리보기 전후의 목록 복귀, 프로필 이름 입력과 재로그인, 계정 전환 후 최근 시청 카드 복원도 검사합니다. 이어서 검색한 방송 재개, 화면 공유 승인, 멀티뷰 두 가지 크기 정책, 사진 전송과 테두리 및 감상 기록을 검사합니다.
 

@@ -17,6 +17,20 @@ constexpr Step gameIntro[] = {
   {"Return", "game_controller", "setupTitle1"},
   {"Return", "game_preference", "setupTitle2"},
 };
+// Enter through the tab so Escape returns to the same preview and focus.
+constexpr Step gameCancel[] = {
+  {"Home", "game_before", "promptBrand"},
+  {"Up", "banner"},
+  {"Up", "tabs", "promptBrand"},
+  {"Right", "art", "artTitle"},
+  {"Right", "live", "guideNote"},
+  {"Right", "game_tab", "gameTint"},
+  {"Return", "game_welcome", "setupTitle0"},
+  {"Escape", "game_cancelled", "gameTint", Step::Timing::FirstSample},
+  {"", "game_cancel_tab", "gameTint"},
+  {"", "game_cancel_5s", "gameTint", Step::Timing::AfterFiveSeconds},
+  {"Home", "final_home", "promptBrand"},
+};
 constexpr Step gameVisits[] = {
   {"Home", "game_exit", "promptBrand"},
   {"F7", "game_reentry", "gameTint"},
@@ -221,14 +235,21 @@ void writeTabStats(std::ostream& out, const Stats& stats)
       << ',' << stats.gameCardsMiB << ',' << stats.gameDevicesMiB << ',' << stats.gameSharedMiB << ',' << stats.gameArtBoundMiB
       << ',' << stats.gameLayers << ',' << stats.generatedLayers << ',' << stats.gameArtTextures << ',' << stats.gameShared << ',' << stats.gameBlur
       << ',' << stats.gameWindowW << ',' << stats.gameWindowH << ',' << stats.offscreenTextures << ',' << stats.offscreenMiB
-      << ',' << stats.gameRetiredLive << ',' << stats.gameWindowClosing;
+      << ',' << stats.gameRetiredLive << ',' << stats.gameWindowClosing
+      << ',' << stats.gameRetiredArtMiB << ',' << stats.gameReusedArtMiB << ',' << stats.gameRetiredBlurMiB << ',' << stats.gameRetiredWindow;
 }
 
-void Measurement::start(const char* path, bool isMock, bool tabs, bool gaming, bool includeSetup)
+void Measurement::start(const char* path, bool isMock, bool tabs, const string& gaming, bool includeSetup)
 {
   mock = isMock;
-  if(tabs && gaming) throw std::runtime_error("Choose one measurement route");
-  if(gaming)
+  if(gaming != "0" && gaming != "1" && gaming != "cancel") throw std::runtime_error("Invalid TV_HOME_MEASURE_GAMING");
+  if(tabs && gaming != "0") throw std::runtime_error("Choose one measurement route");
+  if(gaming == "cancel")
+  {
+    if(!includeSetup) throw std::runtime_error("Gaming cancellation requires a setup screen");
+    route.assign(std::begin(gameCancel), std::end(gameCancel));
+  }
+  else if(gaming == "1")
   {
     route.push_back({"Home", "game_before", "promptBrand"});
     if(includeSetup)

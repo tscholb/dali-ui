@@ -321,8 +321,10 @@ int main(int argc, char** argv)
         };
         auto cancelled = weakInput();
         std::vector<Dali::WeakHandle<Dali::Texture>> targets;
-        auto watchBlur = [&]()
+        std::vector<Dali::Texture> held;
+        auto watchBlur = [&](bool retain)
         {
+          targets.clear();
           auto tasks = controller.InputWindow().GetRenderTaskList();
           for(uint32_t i = 0; i < tasks.GetTaskCount(); ++i)
           {
@@ -330,9 +332,10 @@ int main(int argc, char** argv)
             if(!buffer) continue;
             auto attachment = buffer.GetColorTexture();
             if(attachment) targets.emplace_back(attachment);
+            if(attachment && retain) held.push_back(attachment);
           }
         };
-        if(game.gameBlur) watchBlur();
+        if(game.gameBlur) watchBlur(true);
         if(!hasLabel("게이밍 허브 시작하기") || (first.gameArtBoundMiB > 0) != (game.gameLayers > 0) ||
            first.gameLayers != game.gameLayers || (controller.InputWindow() != harness.GetWindow()) != separate ||
            (separate && (first.gameWindowW != 1920 || first.gameWindowH != 1080)) ||
@@ -342,9 +345,39 @@ int main(int argc, char** argv)
         if(first.gameArtTextures < first.generatedLayers + (game.gameLayers > 0) ||
            first.gameArtBoundMiB < first.generatedLayers * (1920. * 1080 * 4 / 1048576.))
           throw std::runtime_error("Generated setup layers did not get independent FHD textures");
-        run("Escape");
-        if(controller.InputWindow() != harness.GetWindow() || secondary || controller.Probe().offscreenTextures ||
-           (separate && cancelled.GetHandle()))
+        // Positive control: keep the texture objects past detachment for
+        // one frame. An empty task list or a removed view must not hide them.
+        std::vector<Dali::Ui::ImageView> delayedViews;
+        {
+          auto page = controller.InputWindow().GetRootLayer();
+          for(uint32_t i = page.GetChildCount(); i && int(delayedViews.size()) < game.gameLayers; --i)
+          {
+            auto image = Dali::Ui::ImageView::DownCast(page.GetChildAt(i - 1));
+            if(!image) continue;
+            const int layer = game.gameLayers - 1 - int(delayedViews.size());
+            const int id = layer && !game.gameShared ? lib.setupExtra.at(layer - 1) : lib.setupArt[0];
+            const std::string url(image.GetResourceUrl().CStr());
+            if(id < 0 ? url.rfind("dali://", 0) != 0 : url != lib.imagePath(lib.get(id).path)) continue;
+            delayedViews.push_back(image);
+            TvDemo::VisitTextures(image, [&](Dali::Texture& t) { held.push_back(t); });
+          }
+        }
+        if(int(delayedViews.size()) != game.gameLayers) throw std::runtime_error("Missing welcome artwork");
+        const auto afterEscape = run("Escape", [&](int frameNumber, const TvHome::Stats& sample)
+        {
+          if(frameNumber != 1) return;
+          if(std::abs(sample.gameRetiredBlurMiB - first.offscreenMiB) > 1e-6 ||
+             std::abs(sample.gameRetiredArtMiB + sample.gameReusedArtMiB - first.gameArtBoundMiB) > 1e-6 ||
+             sample.gameRetiredLive != first.generatedLayers)
+            throw std::runtime_error("Detached setup texture tracking missed a retained buffer");
+          held.clear();
+        });
+        for(auto& view : delayedViews)
+          if(!view.GetResourceUrl().Empty()) throw std::runtime_error("Cancelled artwork still has a URL");
+        delayedViews.clear();
+        if(controller.InputWindow() != harness.GetWindow() || secondary || afterEscape.offscreenTextures ||
+           afterEscape.gameRetiredArtMiB || afterEscape.gameRetiredBlurMiB || afterEscape.gameRetiredLive ||
+           afterEscape.gameRetiredWindow || (separate && cancelled.GetHandle()) || std::string(afterEscape.gamePhase) != "tab")
           throw std::runtime_error("Cancelled setup retained a scene or offscreen pass");
         for(const auto& target : targets)
           if(target.GetHandle()) throw std::runtime_error("Cancelled setup retained a colour attachment");
@@ -361,10 +394,33 @@ int main(int argc, char** argv)
              controller.Probe(false).gameWindowClosing || !hasLabel("게이밍 허브 시작하기"))
             throw std::runtime_error("Stale close destroyed reopened setup");
         }
-        run("Home");
-        if(secondary || controller.Probe().gameArtTextures) throw std::runtime_error("Setup survived Home");
+        const auto afterHome = run("Home");
+        if(secondary || afterHome.gameArtTextures || afterHome.gameRetiredArtMiB || afterHome.gameRetiredBlurMiB ||
+           afterHome.gameRetiredWindow) throw std::runtime_error("Setup survived Home");
         // Enter through the tab preview, as on TV. F7 bypasses these screens.
-        for(auto key : {"Up", "Up", "Right", "Right", "Right", "Return"}) run(key);
+        for(auto key : {"Up", "Up", "Right", "Right", "Right"}) run(key);
+        // Compare the same tab before and after cancellation. Include GL
+        // creation/deletion in the mock, beyond event-side handle lifetimes.
+        auto& gl = harness.GetGlAbstraction();
+        for(int i = 0; i < 4; ++i) frame(16);
+        const auto tabTextures = gl.GetNumGeneratedTextures();
+        for(int pass = 0; pass < 2; ++pass)
+        {
+          const auto welcome = run("Return");
+          if(welcome.gameBlur && gl.GetNumGeneratedTextures() <= tabTextures && game.gameEntry != TvHome::GameEntry::Solo)
+            throw std::runtime_error("Blur did not create mock GL textures");
+          run("Return");
+          run("Return");
+          if(std::string(run("Escape").gamePhase) != "controller" || std::string(run("Escape").gamePhase) != "welcome")
+            throw std::runtime_error("Escape skipped a setup page");
+          const auto tab = run("Escape");
+          for(int i = 0; i < 4; ++i) frame(16);
+          if(std::string(tab.gamePhase) != "tab" || tab.gameRetiredArtMiB || tab.gameRetiredBlurMiB ||
+             tab.gameRetiredWindow || tab.offscreenTextures || gl.GetNumGeneratedTextures() != tabTextures)
+            throw std::runtime_error("Escape did not restore the Game tab texture count: " +
+                                     std::to_string(tabTextures) + " -> " + std::to_string(gl.GetNumGeneratedTextures()));
+        }
+        run("Return");
         if(!hasLabel("게이밍 허브 시작하기")) throw std::runtime_error("Game tab did not open setup");
         auto completed = weakInput();
         run("Return");
@@ -375,7 +431,6 @@ int main(int argc, char** argv)
         run("Right");
         // Simulate a delayed view destructor. A detached ImageView can still
         // own its ImageUrl; observe actual textures without retaining them.
-        std::vector<Dali::Ui::ImageView> delayedViews;
         std::vector<Dali::WeakHandle<Dali::Texture>> generated;
         {
           auto page = controller.InputWindow().GetRootLayer();
@@ -395,10 +450,14 @@ int main(int argc, char** argv)
           run("Escape");
           run("Right");
         }
+        if(game.gameBlur) watchBlur(false);
         const auto closed = run("Return");
         if(closed.gameLayers || closed.offscreenTextures || closed.gameRetiredLive || closed.gameWindowClosing ||
+           closed.gameRetiredArtMiB || closed.gameRetiredBlurMiB || closed.gameRetiredWindow ||
            secondary || (separate && completed.GetHandle()))
           throw std::runtime_error("Dismissed setup retained a window, artwork or blur");
+        for(const auto& target : targets)
+          if(target.GetHandle()) throw std::runtime_error("Completed setup retained a colour attachment");
         for(const auto& texture : generated)
           if(texture.GetHandle()) throw std::runtime_error("Detached setup view retained an independent texture");
         const auto nextCard = run("Right");

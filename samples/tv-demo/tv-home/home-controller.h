@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 #include "../gpu-memory.h"
 #include "../texture-memory.h"
@@ -117,7 +118,7 @@ public:
       const auto tabRoute = std::getenv("TV_HOME_MEASURE_TABS");
       const auto gameRoute = std::getenv("TV_HOME_MEASURE_GAMING");
       measurement.start(report, !app, tabRoute && std::string(tabRoute) == "1",
-                        gameRoute && std::string(gameRoute) == "1", model.needsGameSetup());
+                        gameRoute ? gameRoute : "0", model.needsGameSetup());
       Dispatch(measurement.key());
       if(app)
       {
@@ -142,7 +143,9 @@ public:
     const char* marker = measurement.marker();
     const char* checkpoint = measurement.checkpoint();
     const auto snapshot = Probe();
-    const auto result = measurement.sample(snapshot, IsTransitioning(), size.width, size.height, !marker || nodes.count(marker), tracker.Read(), model.immediate);
+    // gameTint also exists underneath the setup overlay.
+    const bool matched = !marker || (nodes.count(marker) && (std::string(marker) != "gameTint" || !nodes.count("setupBase")));
+    const auto result = measurement.sample(snapshot, IsTransitioning(), size.width, size.height, matched, tracker.Read(), model.immediate);
     if(result != Measurement::Result::Wait) LogMemory(snapshot, checkpoint);
     if(result == Measurement::Result::Next)
     {
@@ -216,9 +219,10 @@ private:
     if(app) window.Activate();
     child.Hide();
     LayoutController::Remove(child);
+    retiredWindow = WeakHandle<Window>(child);
     child.Reset();
     TraceWindow("closed");
-    if(Adaptor::IsAvailable()) Adaptor::Get().RequestProcessEventsAndUpdate();
+    FlushSetupChanges();
   }
 
   void ScheduleWindowClose()
@@ -234,18 +238,49 @@ private:
     }
   }
 
-  void ReleaseSetupResources(Node& node)
+  // ImageUrl removal is processed after events. Keep the surviving surface
+  // updating briefly for render-side discards even when the hub is static.
+  void FlushSetupChanges()
   {
-    if(node.spec.kind == Kind::Blur) node.view.ClearRenderEffect();
+    if(!Adaptor::IsAvailable()) return;
+    window.KeepRendering(.1f);
+    Adaptor::Get().RequestProcessEventsAndUpdate();
+  }
+
+  enum class SetupTexture { File, Generated, Blur };
+  struct RetiredTexture
+  {
+    WeakHandle<Dali::Texture> handle;
+    SetupTexture kind;
+  };
+
+  void WatchSetupTextures(Actor actor, SetupTexture kind)
+  {
+    TvDemo::VisitTextures(actor, [&](Dali::Texture& texture)
+    {
+      retiredTextures.insert_or_assign(texture.GetObjectPtr(), RetiredTexture{WeakHandle<Dali::Texture>(texture), kind});
+    });
+    // The effect's renderer reads the final output, its internal actors
+    // read the intermediate targets. Ignore unrelated tasks on this window.
+    if(kind == SetupTexture::Blur)
+      for(uint32_t i = 0; i < actor.GetChildCount(); ++i) WatchSetupTextures(actor.GetChildAt(i), kind);
+  }
+
+  void ReleaseSetupBlur()
+  {
+    auto blur = nodes.find("setupBlur");
+    if(blur != nodes.end())
+    {
+      WatchSetupTextures(blur->second.view, SetupTexture::Blur);
+      blur->second.view.ClearRenderEffect();
+    }
+  }
+
+  void ReleaseSetupArt(Node& node)
+  {
     if(node.spec.gamePart != GamePart::SetupArt) return;
     auto image = ImageView::DownCast(node.view);
-    if(node.spec.generatedLayer())
-    {
-      TvDemo::VisitTextures(image, [&](Dali::Texture& texture)
-      {
-        retiredGenerated.emplace_back(texture);
-      });
-    }
+    WatchSetupTextures(image, node.spec.generatedLayer() ? SetupTexture::Generated : SetupTexture::File);
     // DETACHED only governs the visual. Drop the ImageUrl attachment too,
     // even when something else still holds the detached ImageView.
     image.SetResourceUrl(Dali::String{});
@@ -255,9 +290,10 @@ private:
   {
     TraceWindow("terminate");
     CancelWindowClose();
+    ReleaseSetupBlur();
     for(auto& [name, node] : nodes)
     {
-      ReleaseSetupResources(node);
+      ReleaseSetupArt(node);
       if(!node.spec.setupWindow) continue;
       node.view.Unparent();
       node.view.Reset();
@@ -575,21 +611,23 @@ private:
       crossfade.Reset();
       ReleaseBanner();
     }
+    // Only outgoing nodes remain here. Stop all blur passes while their
+    // source actors and scene are still attached, before releasing the URLs.
+    const bool closingSetup = nodes.count("setupBase") != 0;
+    ReleaseSetupBlur();
     // Iterate in the old draw order, not map order. A fading image must
     // stay behind its caption and in front of its own border.
-    const auto retiredBefore = retiredGenerated.size();
     for(const auto& name : drawOrder)
     {
       auto old = nodes.find(name);
       if(old == nodes.end()) continue;
-      ReleaseSetupResources(old->second);
+      ReleaseSetupArt(old->second);
       motion.Remove(old->second, model.immediate);
     }
     nodes.swap(next);
     next.clear();
     if(!separate && setupWindow) ScheduleWindowClose();
-    else if(retiredGenerated.size() != retiredBefore && Adaptor::IsAvailable())
-      Adaptor::Get().RequestProcessEventsAndUpdate();
+    else if(closingSetup) FlushSetupChanges();
     previousX = ox;
     previousY = oy;
     // Keep matching ImageView handles alive across focus changes instead of reloading the page.
@@ -783,9 +821,7 @@ public:
     out.gameEntry = model.gameEntryName();
     out.gamePhase = model.gamePhase();
     out.gameShared = model.gameShared;
-    retiredGenerated.erase(std::remove_if(retiredGenerated.begin(), retiredGenerated.end(),
-                                          [](const auto& weak) { return !weak.GetHandle(); }), retiredGenerated.end());
-    out.gameRetiredLive = static_cast<int>(retiredGenerated.size());
+    out.gameRetiredWindow = bool(retiredWindow.GetHandle());
     out.gameWindowClosing = ClosingWindow();
     // Inspect actual colour attachments, including intermediate passes. Never
     // hold a handle beyond this sample or count these as artwork.
@@ -861,6 +897,24 @@ public:
       }
     }
     unique.summarize(out);
+    // A setup file can also be a hidden Home banner. Count the actual
+    // handle once and separate current use from detached live objects.
+    for(auto it = retiredTextures.begin(); it != retiredTextures.end();)
+    {
+      auto texture = it->second.handle.GetHandle();
+      if(!texture)
+      {
+        it = retiredTextures.erase(it);
+        continue;
+      }
+      const auto kind = it->second.kind;
+      const double mib = TvDemo::PayloadBytes(texture.GetPixelFormat(), texture.GetWidth(), texture.GetHeight()) / 1048576.;
+      if(kind == SetupTexture::Generated) ++out.gameRetiredLive;
+      if(kind == SetupTexture::Blur) out.gameRetiredBlurMiB += mib;
+      else if(unique.contains(it->first)) out.gameReusedArtMiB += mib;
+      else out.gameRetiredArtMiB += mib;
+      ++it;
+    }
     out.retiring     = out.total - active;
     out.pending      = out.total - out.ready - out.failed;
     out.peakMiB      = std::max(out.pixelMiB, peakMiB);
@@ -898,6 +952,8 @@ private:
          << " game_shared_mib=" << snapshot.gameSharedMiB << " game_art_bound_mib=" << snapshot.gameArtBoundMiB
          << " game_layers=" << snapshot.gameLayers << " game_generated_layers=" << snapshot.generatedLayers
          << " game_retired_live=" << snapshot.gameRetiredLive << " game_window_closing=" << snapshot.gameWindowClosing
+         << " game_retired_art_mib=" << snapshot.gameRetiredArtMiB << " game_reused_art_mib=" << snapshot.gameReusedArtMiB
+         << " game_retired_blur_mib=" << snapshot.gameRetiredBlurMiB << " game_retired_window=" << snapshot.gameRetiredWindow
          << " game_art_textures=" << snapshot.gameArtTextures
          << " game_shared=" << snapshot.gameShared << " game_blur=" << snapshot.gameBlur
          << " game_window=" << snapshot.gameWindowW << 'x' << snapshot.gameWindowH
@@ -978,7 +1034,8 @@ private:
   Window                      window;
   Window                      setupWindow;
   CallbackBase*               closeIdle = nullptr;
-  std::vector<WeakHandle<Dali::Texture>> retiredGenerated;
+  WeakHandle<Window>          retiredWindow;
+  std::unordered_map<const void*, RetiredTexture> retiredTextures;
   bool                        windowFailed = false;
   const char*                 quitReason = nullptr;
   Timer                       timer;
