@@ -31,7 +31,7 @@ auto checkedKeys(Model& m, const Library& lib)
       {
         require(seen.insert(n.key).second, "duplicate node " + n.key);
         require(n.w > 0 && n.h > 0, "invalid dimensions " + n.key);
-        if(n.kind == Kind::Image) require(bool(std::ifstream(lib.imagePath(n.content))), "missing " + n.content);
+        if(n.kind == Kind::Image && !n.generatedLayer()) require(bool(std::ifstream(lib.imagePath(n.content))), "missing " + n.content);
       }
     }
   };
@@ -255,12 +255,51 @@ void checkGamingHub(const Library& lib)
   for(auto mode : {"plain", "solo", "off", "legacy"})
   {
     m.setup = {};
-    m.configureGame(mode);
+    m.configureGame({mode});
     keys({"Home", "F7"});
     const bool plain = m.gameEntry == GameEntry::Plain, solo = m.gameEntry == GameEntry::Solo;
     require(has("setupBase") == (plain || solo) && has("setupArt") == solo && has("gameTint") != solo, "setup comparison modes");
     if(plain || solo) keys({"Right", "Return"});
     require(has("gameTint") && !has("setupBase") && has("gameServices") != m.legacyGame(), "skip or bypass setup");
+  }
+
+  for(auto layers : {"0", "1", "2", "4", "8"})
+  {
+    m.setup = {};
+    m.configureGame({"window", layers, "1"});
+    keys({"Home", "F7", "m"});
+    int art = 0;
+    bool blur = false;
+    for(const auto& e : m.scene({}, 2.f))
+    {
+      if(e.key == "gameTint") require(!e.setupWindow, "hub moved to setup window");
+      if(e.key == "stats") require(e.setupWindow, "HUD missing from setup window");
+      if(e.key.rfind("setup", 0) != 0) continue;
+      require(e.setupWindow && !e.tabContent, "setup window lifetime");
+      if(e.gamePart == GamePart::SetupArt)
+      {
+        require(!blur && e.w == 1920 && e.h == 1080, "setup layer order or bounds");
+        if(art) require(e.id == lib.setupExtra.at(art - 1), "setup layer override");
+        ++art;
+      }
+      if(e.kind == Kind::Blur) blur = true;
+      if(e.key == "setupTitle0") require(blur, "blur covered setup title");
+    }
+    require(blur && art == layers[0] - '0', "setup layer count");
+    keys({"m", "Right", "Return", "Home", "F7"});
+    require(m.setup.done && !has("setupBlur") && !has("setupBase"), "skip window setup");
+  }
+  m.setup = {};
+  m.configureGame({"overlay", "8", "0.25", "1"});
+  keys({"F7"});
+  for(const auto& e : m.scene())
+    if(e.gamePart == GamePart::SetupArt) require(e.id == lib.setupArt[0], "shared layer requested another image");
+  for(auto invalid : {GameConfig{"window", "3"}, GameConfig{"window", "8", "2"}, GameConfig{"plain", "1"}, GameConfig{"off", "0", "1"}})
+  {
+    bool rejected = false;
+    try { m.configureGame(invalid); }
+    catch(const std::runtime_error&) { rejected = true; }
+    require(rejected, "invalid setup configuration accepted");
   }
 
   int handles[3]{};
@@ -273,9 +312,9 @@ void checkGamingHub(const Library& lib)
   budget.add(handles + 2, 262144, Layer::Covered, GamePart::Backdrop);
   Stats s;
   budget.summarize(s);
-  require(s.textures == 3 && s.gameArtBoundMiB == 1.5 && s.gameSetupMiB == .5 && s.gameSharedMiB == 1.25 &&
+  require(s.textures == 3 && s.gameArtTextures == 2 && s.gameArtBoundMiB == 1.5 && s.gameSetupMiB == .5 && s.gameSharedMiB == 1.25 &&
           s.pixelMiB == 1.75 && s.sharedMiB == 1., "game artwork and hidden tab deduplication");
-  std::cout << "PASS: Gaming Hub setup, cancellation, shortcuts, game focus and shared artwork\n";
+  std::cout << "PASS: Gaming Hub setup, cancellation, shortcuts, game focus, windows, layers and blur\n";
 }
 
 void checkTvControls(const Library& lib)
@@ -343,7 +382,7 @@ void exercise(const Library& lib)
     for(const auto& n : m.scene())
     {
       require(seen.insert(n.key).second, "duplicate node " + n.key);
-      if(n.kind == Kind::Image) require(bool(std::ifstream(lib.imagePath(n.content))), "missing " + n.content);
+      if(n.kind == Kind::Image && !n.generatedLayer()) require(bool(std::ifstream(lib.imagePath(n.content))), "missing " + n.content);
       require(n.w > 0 && n.h > 0, "invalid geometry");
       if(n.key.find("Ring") != string::npos)
         require(n.drawX() >= 0 && n.drawY() >= 0 && n.drawX() + n.w * n.zoom <= 1920 && n.drawY() + n.h * n.zoom <= 1080, "focus clipped " + n.key);

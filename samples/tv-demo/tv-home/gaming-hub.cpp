@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include <cstdlib>
 #include <stdexcept>
 #include "home-screen.h"
 
@@ -6,7 +7,7 @@ namespace TvHome
 {
 namespace
 {
-constexpr const char* entries[] = {"overlay", "plain", "solo", "off", "legacy"};
+constexpr const char* entries[] = {"overlay", "plain", "solo", "off", "legacy", "window"};
 
 enum class Target
 {
@@ -51,12 +52,34 @@ std::vector<Shortcut> gameShortcuts(const Model& m)
 }
 } // namespace
 
-void Model::configureGame(const char* value)
+GameConfig GameConfig::environment()
 {
-  if(!value) return;
-  auto match = std::find(std::begin(entries), std::end(entries), string(value));
-  if(match == std::end(entries)) throw std::runtime_error("TV_HOME_GAME_ENTRY expects overlay, plain, solo, off or legacy");
+  return {std::getenv("TV_HOME_GAME_ENTRY"), std::getenv("TV_HOME_GAME_LAYERS"),
+          std::getenv("TV_HOME_GAME_BLUR"), std::getenv("TV_HOME_GAME_SHARED")};
+}
+
+void Model::configureGame(GameConfig options)
+{
+  auto match = std::find(std::begin(entries), std::end(entries), string(options.entry ? options.entry : "overlay"));
+  if(match == std::end(entries)) throw std::runtime_error("TV_HOME_GAME_ENTRY expects overlay, plain, solo, off, legacy or window");
   gameEntry = static_cast<GameEntry>(match - entries);
+  const bool bypass = legacyGame() || gameEntry == GameEntry::Off;
+  const bool noArt  = bypass || gameEntry == GameEntry::Plain;
+  const string layers = options.layers ? options.layers : (noArt ? "0" : "1");
+  if(layers.size() != 1 || layers.find_first_of("01248") == string::npos)
+    throw std::runtime_error("--game-layers expects 0, 1, 2, 4 or 8");
+  gameLayers = layers[0] - '0';
+  const string factor = options.blur ? options.blur : "0";
+  if(factor == "0") gameBlur = 0.f;
+  else if(factor == "0.25") gameBlur = .25f;
+  else if(factor == "0.5") gameBlur = .5f;
+  else if(factor == "1" || factor == "1.0") gameBlur = 1.f;
+  else throw std::runtime_error("--game-blur expects 0, 0.25, 0.5 or 1");
+  const string shared = options.shared ? options.shared : "0";
+  if(shared != "0" && shared != "1") throw std::runtime_error("TV_HOME_GAME_SHARED expects 0 or 1");
+  gameShared = shared == "1";
+  if(noArt && gameLayers) throw std::runtime_error("Use overlay, solo or window for setup artwork");
+  if(bypass && gameBlur) throw std::runtime_error("Blur requires a setup screen");
 }
 
 const char* Model::gameEntryName() const
@@ -184,11 +207,18 @@ void Screen::gameSetup()
     "지금 연결하거나 나중에 컨트롤러 메뉴에서 설정하세요.",
     "선택한 취향에 따라 아래 게임 목록의 순서가 달라집니다."};
   box("setupBase", 0, 0, 1920, 1080, 0x211336);
-  if(m.gameEntry != GameEntry::Plain)
+  // Preserve the original first photo. Additional layers are independent
+  // FHD textures unless a catalog binding or the sharing control overrides it.
+  for(int i = 0; i < m.gameLayers; ++i)
   {
-    resource("setupArt", lib.setupArt.at(step), 0, 0, 1920, 1080);
+    const int id = i && !m.gameShared ? lib.setupExtra.at(i - 1) : lib.setupArt.at(step);
+    const string key = i ? "setupArt" + to_string(i + 1) : "setupArt";
+    if(id < 0) image(key, "generated:rgba8888", 0, 0, 1920, 1080);
+    else resource(key, id, 0, 0, 1920, 1080);
     elements.back().gamePart = GamePart::SetupArt;
+    if(i) elements.back().alpha = .3f / (m.gameLayers - 1);
   }
+  if(m.gameBlur > 0.f) elements.push_back({"setupBlur", Kind::Blur, 0, 0, 1920, 1080, ""});
   fade("setupWash", 0, 0, 1920, 1080, {true, .09f, .86f, 1, .06f});
   elements.back().color = 0x140d29;
   fade("setupFloor", 0, 0, 1920, 1080, {false, .52f, 1, 0, .96f});

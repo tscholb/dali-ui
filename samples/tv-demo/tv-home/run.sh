@@ -16,8 +16,9 @@ From the dali-ui repository root, after building the DALi 3 libraries
   ./samples/tv-demo/tv-home/run.sh --mock mock.csv          Test DALi UI without a display
   ./samples/tv-demo/tv-home/run.sh --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming] [--keep-tabs]
   ./samples/tv-demo/tv-home/run.sh --measure --gaming --game-entry=overlay --mock
-        --game-entry=overlay|plain|solo|off|legacy selects setup artwork over the hub,
-        no artwork, setup alone, no setup, or the previous game tab. Default: overlay.
+        --game-entry=overlay|window|plain|solo|off|legacy (default overlay, window opens a second 1920x1080 window)
+        --game-layers=0|1|2|4|8 (default 1), --game-shared repeats the first artwork
+        --game-blur[=0|0.25|0.5|1] (off by default, bare flag uses full resolution)
         TV_HOME_RESULTS selects a directory for the new per-run folder outside the checkout.
   ./samples/tv-demo/tv-home/run.sh --scene live.tsv Up Up Right Right Return
 Keys    Arrows/Enter/Esc navigate   M stats   G gradient   D size   C load all
@@ -51,11 +52,21 @@ export DALI_ENABLE_DECODE_JPEG_TO_YUV_420=${DALI_ENABLE_DECODE_JPEG_TO_YUV_420:-
 export DALI_ENABLE_DECODE_JPEG_TO_YUV_444=${DALI_ENABLE_DECODE_JPEG_TO_YUV_444:-0}
 rebuild=0
 if [[ ${1:-} == --build ]]; then rebuild=1; shift; fi
-while [[ ${1:-} == --memory-log || ${1:-} == --keep-tabs || ${1:-} == --game-entry=* ]]; do
+game_option() {
+  case "$1" in
+    --game-entry=*) export TV_HOME_GAME_ENTRY="${1#*=}" ;;
+    --game-layers=*) export TV_HOME_GAME_LAYERS="${1#*=}" ;;
+    --game-shared) export TV_HOME_GAME_SHARED=1 ;;
+    --game-blur) export TV_HOME_GAME_BLUR=1 ;;
+    --game-blur=*) export TV_HOME_GAME_BLUR="${1#*=}" ;;
+    *) echo "Unknown game option: $1" >&2; exit 2 ;;
+  esac
+}
+while [[ ${1:-} == --memory-log || ${1:-} == --keep-tabs || ${1:-} == --game-* ]]; do
   case "$1" in
     --memory-log) export TV_HOME_MEMORY_LOG=1 ;;
     --keep-tabs) export TV_HOME_KEEP_TABS=1 ;;
-    --game-entry=*) export TV_HOME_GAME_ENTRY="${1#*=}" ;;
+    --game-*) game_option "$1" ;;
   esac
   shift
 done
@@ -71,9 +82,9 @@ if [[ ${1:-} == --measure ]]; then
       --immediate) export TV_HOME_MEASURE_IMMEDIATE=1 ;;
       --tabs) export TV_HOME_MEASURE_TABS=1 ;;
       --gaming) export TV_HOME_MEASURE_GAMING=1 ;;
-      --game-entry=*) export TV_HOME_GAME_ENTRY="${option#*=}" ;;
+      --game-*) game_option "$option" ;;
       --keep-tabs) export TV_HOME_KEEP_TABS=1 ;;
-      *) echo 'Use --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming] [--game-entry=MODE] [--keep-tabs]' >&2; exit 2 ;;
+      *) echo 'Use --measure [--mock] [--uhd] [--immediate] [--tabs|--gaming] [--game-entry=MODE] [--game-layers=N] [--game-shared] [--game-blur[=FACTOR]] [--keep-tabs]' >&2; exit 2 ;;
     esac
   done
   if (( TV_HOME_MEASURE_TABS && TV_HOME_MEASURE_GAMING )); then
@@ -105,8 +116,17 @@ if [[ ${1:-} == --measure ]]; then
   exec "$exe" --width "$width" --height "$((width * 9 / 16))"
 fi
 if [[ ${1:-} == --mock ]]; then
+  shift
+  report=""
+  for option in "$@"; do
+    case "$option" in
+      --game-*) game_option "$option" ;;
+      *) if [[ -n $report || $option == --* ]]; then echo 'Use --mock [FILE] [--game-* options]' >&2; exit 2; fi
+         report=$option ;;
+    esac
+  done
   tv_demo_build tv-home "$build" TV_HOME_BUILD_MOCK ON
-  exec "$build/tv-demo/tv-home/tv-home-mock" "${2:-tv-home-mock.csv}"
+  exec "$build/tv-demo/tv-home/tv-home-mock" "${report:-tv-home-mock.csv}"
 fi
 if [[ ! -x "$exe" || $rebuild == 1 ]]; then
   tv_demo_build tv-home "$build" TV_HOME_BUILD_MOCK OFF

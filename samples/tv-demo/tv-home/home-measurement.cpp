@@ -171,7 +171,11 @@ void TextureBudget::summarize(Stats& out) const
     const auto&  entry = pair.second;
     const double mib   = entry.bytes / 1048576.;
     out.pixelMiB += mib;
-    if(entry.setupArt) out.gameArtBoundMiB += mib;
+    if(entry.setupArt)
+    {
+      ++out.gameArtTextures;
+      out.gameArtBoundMiB += mib;
+    }
     // This is a second partition, not extra bytes to add to the layer totals.
     switch(entry.part)
     {
@@ -214,7 +218,9 @@ void writeTabStats(std::ostream& out, const Stats& stats)
   out << ',' << stats.keepTabs << ',' << stats.hiddenTabs << ',' << stats.hiddenViews
       << ',' << stats.hiddenTabMiB << ',' << stats.reusedTabViews
       << ',' << stats.gameEntry << ',' << stats.gamePhase << ',' << stats.gameSetupMiB << ',' << stats.gameBackdropMiB
-      << ',' << stats.gameCardsMiB << ',' << stats.gameDevicesMiB << ',' << stats.gameSharedMiB << ',' << stats.gameArtBoundMiB;
+      << ',' << stats.gameCardsMiB << ',' << stats.gameDevicesMiB << ',' << stats.gameSharedMiB << ',' << stats.gameArtBoundMiB
+      << ',' << stats.gameLayers << ',' << stats.generatedLayers << ',' << stats.gameArtTextures << ',' << stats.gameShared << ',' << stats.gameBlur
+      << ',' << stats.gameWindowW << ',' << stats.gameWindowH << ',' << stats.offscreenTextures << ',' << stats.offscreenMiB;
 }
 
 void Measurement::start(const char* path, bool isMock, bool tabs, bool gaming, bool includeSetup)
@@ -224,8 +230,14 @@ void Measurement::start(const char* path, bool isMock, bool tabs, bool gaming, b
   if(gaming)
   {
     route.push_back({"Home", "game_before", "promptBrand"});
-    if(includeSetup) route.insert(route.end(), std::begin(gameIntro), std::end(gameIntro));
-    route.push_back({includeSetup ? "Return" : "F7", "game_enter", "gameTint"});
+    if(includeSetup)
+    {
+      route.insert(route.end(), std::begin(gameIntro), std::end(gameIntro));
+      route.push_back({"Return", "game_closed", "gameTint", Step::Timing::FirstSample});
+      route.push_back({"", "game_enter", "gameTint"});
+      route.push_back({"", "game_enter_5s", "gameTint", Step::Timing::AfterFiveSeconds});
+    }
+    else route.push_back({"F7", "game_enter", "gameTint"});
     route.insert(route.end(), std::begin(gameVisits), std::end(gameVisits));
   }
   else if(tabs)
@@ -243,6 +255,15 @@ void Measurement::start(const char* path, bool isMock, bool tabs, bool gaming, b
   begin = Clock::now();
 }
 
+void Measurement::beginStep()
+{
+  // An empty key continues sampling the previous action without re-rendering.
+  if(!*key()) return;
+  begin = Clock::now();
+  framesSinceKey = 0;
+  readyMs = -1.;
+}
+
 const char* Measurement::key() const
 {
   return route.at(step).key;
@@ -256,19 +277,23 @@ const char* Measurement::marker() const
 Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, int height, bool matched, const TvDemo::TextureStats& textures, bool immediate)
 {
   const double ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+  const auto& current = route.at(step);
+  ++framesSinceKey;
   ++samples;
   peak             = std::max(peak, s.pixelMiB);
   peakRss          = std::max(peakRss, s.rssMiB);
-  const bool ready = s.total > 0 && s.ready == s.total;
+  const bool ready = s.total > 0 && s.ready == s.total && (!s.gameBlur || s.offscreenTextures > 0);
   if(ready && readyMs < 0.) readyMs = ms;
   stable = ready && !moving && !s.retiring ? stable + 1 : 0;
   // Live and simulated clocks advance at different rates. Require a quiet tail in both.
-  const bool settled = stable >= 4 && (mock ? samples >= 12 : ms >= 750.);
-  if(!settled && !s.failed && ms < 15000.) return Result::Wait;
-  const char* status = settled ? "settled" : "timeout";
+  const bool first = current.timing == Step::Timing::FirstSample;
+  const bool delayed = current.timing == Step::Timing::AfterFiveSeconds;
+  const bool elapsed = delayed ? (mock ? framesSinceKey * 16 >= 5000 : ms >= 5000.) : (mock ? samples >= 12 : ms >= 750.);
+  const bool settled = stable >= 4 && elapsed;
+  if(!first && !settled && !s.failed && ms < 15000.) return Result::Wait;
+  const char* status = first ? "snapshot" : settled ? "settled" : "timeout";
   if(!matched) status = "wrong_screen";
   if(s.failed) status = "failed";
-  const auto& current = route.at(step);
   output << (mock ? "mock" : "window") << ',' << width << ',' << height << ',' << step
          << ',' << current.point << ',' << current.key << ',' << status << ',' << samples << ',' << ms << ',' << readyMs
          << ',' << s.ready << ',' << s.total << ',' << s.pending << ',' << s.failed << ',' << s.coveredImages
@@ -279,7 +304,7 @@ Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, 
   textures.Csv(output);
   writeTabStats(output, s);
   output << std::endl;
-  if(!output || !settled || s.failed || !matched)
+  if(!output || (!first && !settled) || s.failed || !matched)
   {
     std::cerr << "Measurement failed at " << current.point << ": " << (output ? status : "write error") << '\n';
     return Result::Error;
@@ -289,7 +314,7 @@ Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, 
     std::cout << "PASS: " << step << " measured checkpoints (" << (mock ? "mock" : "window") << ")\n";
     return Result::Done;
   }
-  readyMs = peakRss = -1.;
+  peakRss           = -1.;
   peak              = 0.;
   stable = samples = 0;
   return Result::Next;

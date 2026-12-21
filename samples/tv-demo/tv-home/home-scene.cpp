@@ -340,7 +340,7 @@ void Screen::detail()
 
 void Screen::diagnostics(const Stats& stats)
 {
-  box("stats", 1290, 129, 584, m.tab == Game ? 734 : 644, 0x101925, 23, .98f);
+  box("stats", 1290, 129, 584, m.tab == Game ? 812 : 644, 0x101925, 23, .98f);
   text("statsHeader", 1320, 145, 380, 50, "이미지 메모리", 29, white, true);
   text("statsHelp", 1700, 145, 154, 50, "F1  도움말", 20, quiet, false, true);
   text("bytes", 1320, 198, 530, 42, "텍스처 픽셀     " + dec(stats.pixelMiB) + " MiB", 26, blue, true);
@@ -366,6 +366,8 @@ void Screen::diagnostics(const Stats& stats)
   {
     text("gameMemory", 1320, 757, 535, 38, "안내 그림 전체   " + dec(stats.gameArtBoundMiB) + "    전용   " + dec(stats.gameSetupMiB) + " MiB", 21, blue, true);
     text("gameMemoryParts", 1320, 798, 535, 38, "배경 " + dec(stats.gameBackdropMiB) + "    카드 " + dec(stats.gameCardsMiB) + "    기기 " + dec(stats.gameDevicesMiB) + " MiB", 20);
+    text("gameLayers", 1320, 837, 535, 38, "안내 " + to_string(stats.gameLayers) + "장    고유 텍스처 " + to_string(stats.gameArtTextures) + "개    " + (stats.gameWindowW ? "별도 창" : "기본 창"), 20);
+    text("gameTargets", 1320, 876, 535, 38, "오프스크린 색상 버퍼 " + to_string(stats.offscreenTextures) + "개    " + dec(stats.offscreenMiB) + " MiB", 20, blue, true);
   }
 }
 
@@ -507,9 +509,14 @@ Scene Model::scene(const Stats& stats, float scale) const
   if(dialog >= 0) s.detail();
   if(channelMenu.open) s.channelList();
   if(appPopup.page != AppPopup::Page::Closed) s.appOptions();
+  const auto setupStart = s.elements.size();
+  const bool separate   = setupOpen && gameEntry == GameEntry::Window;
+  if(separate) s.scale = 1.f;
   if(setupOpen) s.gameSetup();
   if(hud) s.diagnostics(stats);
   if(help) s.guide();
+  if(separate)
+    for(size_t i = setupStart; i < s.elements.size(); ++i) s.elements[i].setupWindow = true;
   return std::move(s.elements);
 }
 void writeScene(const Library&, const Scene& nodes, const string& filename)
@@ -525,6 +532,7 @@ void writeScene(const Library&, const Scene& nodes, const string& filename)
       file << '\t' << (n.fade.horizontal ? "x" : "y") << '\t' << n.fade.start << '\t' << n.fade.end << '\t' << n.fade.from << '\t' << n.fade.to;
     }
     if(n.squareness > 0) file << '\t' << "squircle" << '\t' << n.squareness;
+    if(n.setupWindow) file << "\tsetup-window";
     file << '\n';
   }
 }

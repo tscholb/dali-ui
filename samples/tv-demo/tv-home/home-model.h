@@ -249,6 +249,7 @@ struct Library
   std::map<int, Asset>                       byId;
   std::array<int, 3>                         covers{{-1, -1, -1}};
   std::array<int, 3>                         setupArt{{-1, -1, -1}};
+  std::array<int, 7>                         setupExtra{{-1, -1, -1, -1, -1, -1, -1}};
   int                                        shadeX{-1}, shadeY{-1};
   std::array<std::vector<int>, SectionCount> sections;
   std::map<string, int>                      titles;
@@ -265,7 +266,8 @@ enum class Kind
   Box,
   Label,
   Image,
-  Gradient
+  Gradient,
+  Blur
 };
 struct Fade
 {
@@ -280,7 +282,15 @@ enum class Flow
 };
 // A second, independent breakdown of the same unique texture handles.
 enum class GamePart { None, Backdrop, Cards, Devices, SetupArt, Shared };
-enum class GameEntry { Overlay, Plain, Solo, Off, Legacy };
+enum class GameEntry { Overlay, Plain, Solo, Off, Legacy, Window };
+struct GameConfig
+{
+  const char* entry  = nullptr;
+  const char* layers = nullptr;
+  const char* blur   = nullptr;
+  const char* shared = nullptr;
+  static GameConfig environment();
+};
 struct GameSetup
 {
   enum Page { Closed, Welcome, Controller, Preference };
@@ -310,6 +320,8 @@ struct Element
   // Focus is a render transform. Keep the underlying decode and layout sizes stable.
   float zoom = 1, centerX = 0, centerY = 0;
   GamePart gamePart = GamePart::None;
+  bool     setupWindow = false;
+  bool generatedLayer() const { return gamePart == GamePart::SetupArt && id < 0; }
   float drawX() const
   {
     return x + (x - centerX) * (zoom - 1);
@@ -337,6 +349,10 @@ struct Stats
   const char* gamePhase = "outside";
   double gameBackdropMiB{}, gameCardsMiB{}, gameDevicesMiB{}, gameSetupMiB{}, gameSharedMiB{};
   double gameArtBoundMiB{}; // Inclusive of shared handles. Not an additive bucket.
+  int    gameLayers{}, generatedLayers{}, gameArtTextures{}, gameWindowW{}, gameWindowH{}, offscreenTextures{};
+  bool   gameShared{};
+  float  gameBlur{};
+  double offscreenMiB{};
 };
 struct Model
 {
@@ -368,10 +384,13 @@ struct Model
   bool                      gradients = false, all = false, fit = false, hud = false, help = false, preload = false;
   bool                      motion = true, immediate = false, fitGuide = false, keepTabs = false;
   GameEntry                 gameEntry = GameEntry::Overlay;
+  int                       gameLayers = 1;
+  float                     gameBlur = 0.f;
+  bool                      gameShared = false;
   GameSetup                 setup;
   bool legacyGame() const { return gameEntry == GameEntry::Legacy; }
   bool needsGameSetup() const { return !setup.done && !legacyGame() && gameEntry != GameEntry::Off; }
-  void configureGame(const char* value);
+  void configureGame(GameConfig options);
   const char* gameEntryName() const;
   const char* gamePhase() const;
   Profiles                  profiles;

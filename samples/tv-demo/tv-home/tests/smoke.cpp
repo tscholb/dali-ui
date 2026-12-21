@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <dali-ui/ui-test-application.h>
+#include <dali-ui/ui-adaptor-impl.h>
 #include <ui-async-task-manager.h>
 #include <ui-environment-variable.h>
 #include <chrono>
@@ -34,7 +35,7 @@ int main(int argc, char** argv)
     int  step    = 0;
     auto emitKey = [&](const std::string& key, bool down)
     {
-      auto window = harness.GetWindow();
+      auto window = controller.InputWindow();
       auto event  = Dali::KeyEvent::New();
       event.SetKeyName(key.c_str());
       event.SetState(down ? Dali::KeyEvent::DOWN : Dali::KeyEvent::UP);
@@ -42,8 +43,25 @@ int main(int argc, char** argv)
     };
     auto send = [&](const std::string& key)
     {emitKey(key,true);emitKey(key,false); };
+    // UiTestApplication initially renders only the primary scene. Register
+    // the actual second test window and release its scene on close.
+    Dali::Integration::Scene secondary;
     auto frame = [&](uint32_t elapsed)
     {
+      auto input = controller.InputWindow();
+      if(input != harness.GetWindow() && !secondary)
+      {
+        secondary = Dali::Internal::Adaptor::Adaptor::GetScene(input);
+        Dali::Graphics::RenderTargetCreateInfo info{};
+        info.SetExtent({1920, 1080});
+        secondary.SetSurfaceRenderTarget(info);
+        harness.AddScene(secondary);
+      }
+      else if(input == harness.GetWindow() && secondary)
+      {
+        harness.RemoveScene(secondary);
+        secondary.Reset();
+      }
       harness.SendNotification();
       harness.Render(elapsed);
       harness.RunIdles();
@@ -278,30 +296,78 @@ int main(int argc, char** argv)
     for(auto key : TvHome::tour()) run(key);
     auto hasLabel = [&](const char* value)
     {
-      for(uint32_t i = 0; i < root.GetChildCount(); ++i)
+      auto activeRoot = controller.InputWindow().GetRootLayer();
+      for(uint32_t i = 0; i < activeRoot.GetChildCount(); ++i)
       {
-        auto label = Dali::Ui::Label::DownCast(root.GetChildAt(i));
+        auto label = Dali::Ui::Label::DownCast(activeRoot.GetChildAt(i));
         if(label && label.GetText() == value) return true;
       }
       return false;
     };
     {
       TvHome::Model game(lib);
-      game.configureGame(std::getenv("TV_HOME_GAME_ENTRY"));
+      game.configureGame(TvHome::GameConfig::environment());
       const auto first = run("F7");
       if(game.needsGameSetup())
       {
-        if(!hasLabel("게이밍 허브 시작하기") || (first.gameArtBoundMiB > 0) != (game.gameEntry != TvHome::GameEntry::Plain) ||
+        const bool separate = game.gameEntry == TvHome::GameEntry::Window;
+        auto weakInput = [&]()
+        {
+          auto input = controller.InputWindow();
+          return Dali::WeakHandle<Dali::Window>(input);
+        };
+        auto cancelled = weakInput();
+        std::vector<Dali::WeakHandle<Dali::Texture>> targets;
+        auto watchBlur = [&]()
+        {
+          auto tasks = controller.InputWindow().GetRenderTaskList();
+          for(uint32_t i = 0; i < tasks.GetTaskCount(); ++i)
+          {
+            auto buffer = tasks.GetTask(i).GetFrameBuffer();
+            if(!buffer) continue;
+            auto attachment = buffer.GetColorTexture();
+            if(attachment) targets.emplace_back(attachment);
+          }
+        };
+        if(game.gameBlur) watchBlur();
+        if(!hasLabel("게이밍 허브 시작하기") || (first.gameArtBoundMiB > 0) != (game.gameLayers > 0) ||
+           first.gameLayers != game.gameLayers || (controller.InputWindow() != harness.GetWindow()) != separate ||
+           (separate && (first.gameWindowW != 1920 || first.gameWindowH != 1080)) ||
+           first.gameBlur != game.gameBlur || (first.offscreenTextures > 0) != (game.gameBlur > 0.f) ||
            (first.coveredImages > 0) != (game.gameEntry != TvHome::GameEntry::Solo))
           throw std::runtime_error("Incorrect first-use artwork or covered game layer");
+        if(first.gameArtTextures < first.generatedLayers + (game.gameLayers > 0) ||
+           first.gameArtBoundMiB < first.generatedLayers * (1920. * 1080 * 4 / 1048576.))
+          throw std::runtime_error("Generated setup layers did not get independent FHD textures");
+        run("Escape");
+        if(controller.InputWindow() != harness.GetWindow() || secondary || controller.Probe().offscreenTextures ||
+           (separate && cancelled.GetHandle()))
+          throw std::runtime_error("Cancelled setup retained a scene or offscreen pass");
+        for(const auto& target : targets)
+          if(target.GetHandle()) throw std::runtime_error("Cancelled setup retained a colour attachment");
+        run("F7");
+        run("Home");
+        if(secondary || controller.Probe().gameArtTextures) throw std::runtime_error("Setup survived Home");
+        run("F7");
+        auto completed = weakInput();
         run("Return");
         if(!hasLabel("컨트롤러 설정")) throw std::runtime_error("Missing controller setup");
         run("Return");
         if(!hasLabel("어떤 게임을 좋아하세요?")) throw std::runtime_error("Missing game preference");
-        run("Return");
+        // Exercise both dismissal paths in the independent/shared smoke runs.
+        if(game.gameShared)
+        {
+          run("Escape");
+          run("Escape");
+          run("Right");
+        }
+        const auto closed = run("Return");
+        if(closed.gameLayers || closed.offscreenTextures || secondary || (separate && completed.GetHandle()))
+          throw std::runtime_error("Dismissed setup retained a window, artwork or blur");
       }
       const auto hub = run("F7");
-      if(hub.gameArtBoundMiB || hub.coveredImages || !hub.gameDevicesMiB || hasLabel("게이밍 허브 시작하기"))
+      if(hub.gameArtBoundMiB || hub.gameWindowW || hub.offscreenTextures || secondary ||
+         hub.coveredImages || !hub.gameDevicesMiB || hasLabel("게이밍 허브 시작하기"))
         throw std::runtime_error("Setup artwork survived completion");
       run("Home");
       run("v");

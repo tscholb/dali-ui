@@ -28,6 +28,8 @@ Library::Library(string path)
   bindings.emplace("gameWelcome", &setupArt[0]);
   bindings.emplace("gameController", &setupArt[1]);
   bindings.emplace("gamePreference", &setupArt[2]);
+  for(size_t i = 0; i < setupExtra.size(); ++i)
+    bindings.emplace("gameLayer" + to_string(i + 2), &setupExtra[i]);
   bool hasPhotos = false, hasLive = false, hasApps = false;
   while(getline(f, line))
   {
@@ -77,7 +79,7 @@ Library::Library(string path)
   for(size_t i = 0; i < setupArt.size(); ++i)
     if(setupArt[i] < 0) setupArt[i] = covers[(i + 1) % covers.size()];
   for(const auto& binding : bindings)
-    if(*binding.second < 0) throw std::runtime_error("Missing binding " + binding.first);
+    if(*binding.second < 0 && binding.first.rfind("gameLayer", 0) != 0) throw std::runtime_error("Missing binding " + binding.first);
   if(!hasPhotos || !hasLive || !hasApps) throw std::runtime_error("Missing a tab's images");
   for(const auto& [id, a] : byId)
   {

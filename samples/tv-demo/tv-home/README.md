@@ -105,15 +105,46 @@ export DALI_ENABLE_DECODE_JPEG_TO_YUV_444=0
 
 ### 첫 설정 이미지와 가려진 허브 분리 측정
 
-매번 새 프로세스로 시작합니다. `--measure --gaming`은 홈 → F7 → 시작 안내 → 컨트롤러 → 취향 → 허브 → 홈 → 허브 재진입 → 상세·미리보기·컨트롤러 메뉴 → 홈 순서로 16개 지점을 기록합니다. 안내를 생략하는 두 조건은 13개입니다. 전체 탭 순회인 `--tabs`와 동시에 쓸 수 없습니다.
+매번 새 프로세스로 시작합니다. `--measure --gaming`은 홈 → F7 → 시작 안내 → 컨트롤러 → 취향 → 허브 → 홈 → 허브 재진입 → 상세·미리보기·컨트롤러 메뉴 → 홈 순서로 18개 지점을 기록합니다. 안내를 생략하는 두 조건은 13개입니다. 전체 탭 순회인 `--tabs`와 동시에 쓸 수 없습니다.
 
 | `--game-entry=` 값 | 첫 방문에 표시하는 내용 |
 | --- | --- |
 | `overlay` (기본) | 게임 허브 위에 불투명한 안내와 단계별 그림 한 장을 표시합니다. |
+| `window` | 허브는 기본 창에 두고 안내·도움말·진단은 별도 1920×1080 창에 그립니다. 처음부터 UHD로 실행해도 보조 창은 FHD로 요청합니다. 다중 창을 지원하지 않는 환경에서는 오류로 종료합니다. |
 | `plain` | 같은 허브와 안내를 유지하고 안내 그림만 뺍니다. |
 | `solo` | 안내와 그림만 표시하고 허브는 완료 후 구성합니다. 앞선 탭 미리보기까지 배제하려면 F7로 진입하세요. |
 | `off` | 첫 설정을 생략하고 새 허브로 바로 들어갑니다. |
 | `legacy` | 첫 설정을 생략하고 종전의 게임 탭을 표시합니다. |
+
+보조 창은 단계 사이에 재사용합니다. 완료, 건너뛰기, 첫 단계에서 Esc 또는 Home으로 안내를 닫으면 렌더 효과와 뷰를 분리하고 창의 레이아웃 컨트롤러와 핸들을 정리합니다. 기본 창으로 입력을 돌려주며, V로 탭을 유지해도 안내는 보관하지 않습니다. 드라이버가 버퍼를 반환하는 시점은 기기마다 다를 수 있습니다.
+
+| 실험 옵션 | 동작 |
+| --- | --- |
+| `--game-layers=0\|1\|2\|4\|8` | 기본 1장입니다. 0은 안내 그림만 뺍니다. 첫 장은 기존 단계별 사진, 2~8번째는 외부 카탈로그의 `gameLayer2`~`gameLayer8`을 씁니다. 지정하지 않은 추가 레이어는 각각 1920×1080 RGBA8888 텍스처를 생성합니다. `plain`·`off`·`legacy`에서는 0만 허용합니다. |
+| `--game-shared` | 모든 레이어에 첫 장의 URL과 같은 요청 크기를 사용합니다. 뷰 수를 유지한 채 텍스처 공유 효과를 비교할 수 있습니다. |
+| `--game-blur` | 기본은 꺼짐입니다. 값 없이 켜면 1배, `=0.25`, `=0.5`, `=1`은 가로·세로 렌더 배율, `=0`은 끄기입니다. 같은 창의 안내 바탕과 사진 위, 문자와 버튼 아래에 `BackgroundBlurEffect`를 배치해 로딩 중에도 갱신합니다. 0장일 때는 단색 바탕을 처리합니다. `off`·`legacy`에서는 켤 수 없습니다. |
+
+생성 레이어는 한 번에 만든 CPU 픽셀 버퍼 하나를 각각의 텍스처에 업로드합니다. 파일 디코드 비용은 생기지 않습니다. 파일을 쓴 경우 화면에 꽉 차게 그려도 실제 텍스처 크기는 원본과 크기 옵션에 따라 달라집니다. 직접 실행 시 환경 변수는 각각 `TV_HOME_GAME_LAYERS`, `TV_HOME_GAME_SHARED=1`, `TV_HOME_GAME_BLUR`입니다.
+
+### 창·그림·블러의 영향 비교
+
+같은 해상도, 탭 유지 상태, 탐색 순서로 아래 조건을 비교합니다. TV에서는 `--mock`을 빼고 같은 PID의 memps와 `[HomeMemory]`의 `checkpoint`를 맞춥니다. 모의 환경은 두 DALi 테스트 창과 렌더 작업을 구동합니다. 실제 창 시스템의 표면 할당량과 포커스는 실기에서 확인하세요.
+
+```bash
+demo=./samples/tv-demo/tv-home/run.sh
+"$demo" --measure --gaming --mock --game-layers=0
+"$demo" --measure --gaming --mock --game-layers=4
+"$demo" --measure --gaming --mock --game-layers=4 --game-shared
+"$demo" --measure --gaming --mock --game-entry=window --game-layers=0
+"$demo" --measure --gaming --mock --game-layers=0 --game-blur
+"$demo" --measure --gaming --mock --game-entry=window --game-layers=4 --game-blur
+```
+
+- `game_before`와 `game_welcome`을 비교합니다. `game_layers`는 현재 안내 그림 뷰 수, `game_generated_layers`는 생성한 레이어 수, `game_art_textures`는 연결된 고유 텍스처 수입니다. `game_shared`는 같은 URL 사용 여부, `game_blur`는 활성 배율입니다. `game_window_w`와 `game_window_h`는 보조 창이 보고한 크기이며 닫히면 0입니다.
+- `offscreen_textures`와 `offscreen_mib`는 두 창의 렌더 작업에 연결된 고유 색상 텍스처 개수와 픽셀 용량 추정치입니다. 블러 중간 버퍼를 포함합니다. 깊이·스텐실과 창 표면은 제외합니다. `pixel_mib`와 별도로 표시하며 `tex_live_B`에는 중복될 수 있으므로 더하지 마세요. M으로 화면에서도 확인할 수 있습니다.
+- 마지막 Enter 직후 첫 표본은 `game_closed`이며 `status=snapshot`입니다. 같은 입력에서 안정화한 `game_enter`, 5초 경과 후의 `game_enter_5s`까지 추가 키 입력 없이 기록합니다. 세 행의 경과·준비 시간은 마지막 Enter 기준이며 피크는 각 구간별로 나뉩니다. 모의 창에서 5초는 16ms씩 진행하는 테스트 시간입니다. `elapsed_ms`는 실제 경과 시간입니다.
+
+기존 진입 방식은 다음 순서로 비교합니다.
 
 ```bash
 for mode in overlay plain solo off legacy; do
@@ -269,7 +300,7 @@ TV_HOME_MEASURE_TABS=1 TV_HOME_KEEP_TABS=1 TV_HOME_MEASURE="$out/on.csv" ./tv-ho
 | 필드 | 해석 |
 | --- | --- |
 | `runtime`, `width`, `height`, `step`, `checkpoint` | 실행 환경, 창 크기, 입력 순번과 현재 단계. 서로 다른 실행을 비교할 때는 같은 순번과 단계를 맞춥니다. |
-| `status`, `ready`, `views`, `failed`, `pending` | 정상 완료 시 settled이고 모든 대상 뷰의 준비가 끝났습니다. 실패는 failed, timeout 또는 wrong_screen으로 구분합니다. |
+| `status`, `ready`, `views`, `failed`, `pending` | 안정화 시 settled, 안내 종료 직후 첫 표본은 snapshot입니다. 실패는 failed, timeout 또는 wrong_screen으로 구분합니다. |
 | `keep_tabs`, `hidden_tabs`, `hidden_views` | 옵션 상태, 숨긴 탭 수, 숨긴 뷰 수입니다. 뷰 수에는 텍스트와 박스도 들어갑니다. 숨긴 탭은 현재 화면의 준비 판정에서 제외합니다. |
 | `hidden_tab_mib` | 숨긴 탭에서만 참조하는 이미지·그라디언트의 고유 텍스처 추정량입니다. 여러 숨긴 탭에서 같은 핸들을 쓰면 한 번만 세고, 다른 영역과도 공유하면 `shared_mib`에만 포함합니다. |
 | `reused_tab_views` | 탭 재방문 시 다시 표시한 뷰의 누적 수입니다. 보관 목록을 비우면 초기화됩니다. |
@@ -284,7 +315,7 @@ TV_HOME_MEASURE_TABS=1 TV_HOME_KEEP_TABS=1 TV_HOME_MEASURE="$out/on.csv" ./tv-ho
 
 가려짐은 그리기 순서상 논리 화면 전체를 덮는 불투명 사각형으로 판정합니다. 반투명 팝업, 일부 겹침, 클리핑이나 화면 밖 픽셀까지 계산하지는 않습니다. 예를 들어 편성표와 그 뒤 홈이 같은 사진을 요청해 공유하면 그 사진은 공유분으로만 집계됩니다. 배경 전용 용량이 그대로 회수 가능한 메모리를 뜻하지는 않습니다.
 
-일반 창은 약 33ms마다 확인하고 최소 750ms간 머뭅니다. 모의 창은 테스트 시간을 16ms씩 진행하고 약 5ms 대기한 뒤 한 번씩 확인하며 최소 12개 표본을 모읍니다. 양쪽 모두 이미지 준비와 모션 종료 후 연속 네 표본을 확인합니다. PSS는 단계마다 한 번만 읽습니다. 로그 수집과 모의 렌더러 자체의 비용이 포함되므로 실기 FPS나 드라이버의 GPU 할당량을 이 값으로 추정할 수 없습니다.
+안정화 지점에서는 일반 창을 약 33ms마다 확인하고 최소 750ms간 머뭅니다. 모의 창은 테스트 시간을 16ms씩 진행하고 약 5ms 대기한 뒤 한 번씩 확인하며 최소 12개 표본을 모읍니다. 양쪽 모두 이미지 준비와 모션 종료 후 연속 네 표본을 확인합니다. 안내 종료 직후의 `game_closed`는 첫 표본을 즉시 기록합니다. PSS는 단계마다 한 번만 읽습니다. 로그 수집과 모의 렌더러 자체의 비용이 포함되므로 실기 FPS나 드라이버의 GPU 할당량을 이 값으로 추정할 수 없습니다.
 
 같은 데이터와 창 크기로 새 프로세스를 여러 번 실행하고 `home` → `guide` → `guide_back`의 정지 상태, 구간 피크, 복귀 준비 시간을 따로 비교하세요. 실제 기기에서는 동일한 입력과 체류 시간을 맞춘 뒤 프로세스 및 GPU 측정 도구의 기록과 대조하세요.
 
@@ -339,7 +370,11 @@ TV_HOME_MODES=md TV_HOME_CSV="$PWD/fit.csv" ./samples/tv-demo/tv-home/run.sh
 
 ```bash
 ./samples/tv-demo/tv-home/run.sh --mock mock.csv
+./samples/tv-demo/tv-home/run.sh --mock /tmp/game-complete.csv --game-entry=window --game-layers=4 --game-blur
+./samples/tv-demo/tv-home/run.sh --mock /tmp/game-skip.csv --game-entry=window --game-layers=4 --game-blur --game-shared
 ```
+
+위 두 보조 창 검사 모두 Esc 취소와 Home 복귀를 확인합니다. 이후 독립 레이어 검사는 완료를, 공유 검사는 건너뛰기를 실행합니다. `--measure --gaming`은 공유 여부와 무관하게 같은 순서로 완료까지 진행합니다.
 
 `--mock`은 16ms씩 테스트 시간을 진행하면서 포커스 확대, 행 이동, 연속 입력, 이전 뷰 분리와 미리 읽은 뷰의 재사용을 확인합니다. 채널 버튼의 짧게 누르기와 길게 누르기, 채널 미리보기 해제, 앱 정렬과 PIN 확인, USB 미리보기 전후의 목록 복귀, 프로필 이름 입력과 재로그인, 계정 전환 후 최근 시청 카드 복원도 검사합니다. 이어서 검색한 방송 재개, 화면 공유 승인, 멀티뷰 두 가지 크기 정책, 사진 전송과 테두리 및 감상 기록을 검사합니다.
 
@@ -367,7 +402,7 @@ unset TV_HOME_RES
 - `still`은 예시 제목 번호입니다. 0에서 16까지 허용합니다. 카드에 포커스를 옮길 때 배너에는 같은 번호의 가장 큰 사진을 사용합니다. 크기가 같으면 해당 카드의 사진을 그대로 사용합니다. 첫 화면과 배너 탐색에는 별도로 지정된 배너 사진을 사용합니다.
 - `axis`, `start`, `end`는 그라디언트의 방향과 시작·끝 비율입니다. 일반 이미지는 각각 `-`, `0`, `1`입니다.
 - `binding`은 사진에 hero0, hero1, hero2를 하나씩, 그라디언트에 shadeX와 shadeY를 하나씩 부여합니다. 아래 선택 항목 외의 나머지와 반복 행은 `-`로 둡니다.
-- 선택 사항으로 외부 카탈로그에 `role=game-setup` 행을 추가하고 `binding`에 `gameWelcome`, `gameController`, `gamePreference`를 각각 최대 한 번 지정합니다. 일반 사진 목록에 섞이지 않으며 별도 지정이 없는 단계는 순서대로 hero1, hero2, hero0을 재사용합니다. C 전체 로드와 디코드 검사에는 안내 전용 파일도 포함하므로 첫 진입 비교 때는 C를 끄세요. 외부 카탈로그, 사진과 측정 로그는 저장소 밖에 둡니다.
+- 선택 사항으로 외부 카탈로그에 `role=game-setup` 행을 추가하고 `binding`에 `gameWelcome`, `gameController`, `gamePreference`를 각각 최대 한 번 지정합니다. 일반 사진 목록에 섞이지 않으며 별도 지정이 없는 단계는 순서대로 hero1, hero2, hero0을 재사용합니다. `gameLayer2`~`gameLayer8`도 같은 역할로 각각 한 번 지정할 수 있으며 세 단계에서 공통으로 씁니다. C 전체 로드와 디코드 검사에는 안내 전용 파일도 포함하므로 첫 진입 비교 때는 C를 끄세요. 외부 카탈로그, 사진과 측정 로그는 저장소 밖에 둡니다.
 
 앱에 여러 버전의 아이콘이 있으면 리소스 폴더에 선택적으로 `app-names.tsv`를 넣을 수 있습니다. 헤더 없이 한 줄에 이미지 ID와 표시 이름을 탭으로 구분합니다. 같은 이름은 앱 목록에서 한 번 표시하며 C와 디코드 검사에서는 원래 카탈로그를 모두 사용합니다.
 

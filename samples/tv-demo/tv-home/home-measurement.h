@@ -40,13 +40,16 @@ private:
 void readProcessMemory(Stats& out);
 void writeTabStats(std::ostream& out, const Stats& stats);
 inline constexpr char tabColumns[] = ",keep_tabs,hidden_tabs,hidden_views,hidden_tab_mib,reused_tab_views"
-                                     ",game_entry,game_phase,game_setup_mib,game_backdrop_mib,game_cards_mib,game_devices_mib,game_shared_mib,game_art_bound_mib";
+                                     ",game_entry,game_phase,game_setup_mib,game_backdrop_mib,game_cards_mib,game_devices_mib,game_shared_mib,game_art_bound_mib"
+                                     ",game_layers,game_generated_layers,game_art_textures,game_shared,game_blur,game_window_w,game_window_h,offscreen_textures,offscreen_mib";
 
 struct Step
 {
+  enum class Timing { Settled, FirstSample, AfterFiveSeconds };
   const char* key;
   const char* point;
   const char* marker = nullptr;
+  Timing timing = Timing::Settled;
 };
 
 class Measurement
@@ -64,9 +67,10 @@ public:
   {
     return output.is_open();
   }
-  void beginStep() { begin = Clock::now(); }
+  void beginStep();
   const char* key() const;
   const char* marker() const;
+  const char* checkpoint() const { return route.at(step).point; }
   Result      sample(const Stats& s, bool moving, int width, int height, bool matched, const TvDemo::TextureStats& textures, bool immediate);
 
 private:
@@ -77,6 +81,7 @@ private:
   bool              mock    = false;
   std::vector<Step> route;
   unsigned          samples = 0, stable = 0;
+  unsigned          framesSinceKey = 0;
   double            readyMs = -1., peak = 0., peakRss = -1.;
 };
 } // namespace TvHome

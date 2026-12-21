@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <dali-ui-foundation/dali-ui-foundation.h>
+#include <dali-ui-foundation/public-api/image-loader/image-url-utils.h>
+#include <dali-ui-foundation/public-api/layouts/layout-controller.h>
+#include <dali-ui-foundation/public-api/render-effects/background-blur-effect.h>
 #include <dali/devel-api/adaptor-framework/application.h>
 #include <dali/integration-api/debug.h>
 #include <dali/public-api/adaptor-framework/timer.h>
@@ -11,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <unordered_set>
 #include "../gpu-memory.h"
 #include "../texture-memory.h"
 #include "home-measurement.h"
@@ -30,23 +34,26 @@ inline UiColor ColorFor(unsigned c, float alpha = 1.f)
 }
 inline bool SameVisual(const Element& a, const Element& b)
 {
+  if(a.setupWindow != b.setupWindow) return false;
   if(a.kind == Kind::Gradient && (a.fade.horizontal != b.fade.horizontal || a.fade.start != b.fade.start || a.fade.end != b.fade.end || a.fade.from != b.fade.from || a.fade.to != b.fade.to)) return false;
   return a.kind == b.kind && (a.kind == Kind::Label || a.content == b.content) && a.color == b.color && a.alpha == b.alpha && a.font == b.font && a.bold == b.bold && a.center == b.center && a.radius == b.radius && a.squareness == b.squareness && a.desiredW == b.desiredW && a.desiredH == b.desiredH;
 }
 class HomeController : public ConnectionTracker
 {
 public:
-  explicit HomeController(const Library& library, bool logMemory = false, bool keepTabs = false, const char* gameMode = nullptr)
+  explicit HomeController(const Library& library, bool logMemory = false, bool keepTabs = false, GameConfig game = GameConfig::environment())
   : model(library), memoryLog(logMemory)
   {
     model.keepTabs = keepTabs;
-    model.configureGame(gameMode ? gameMode : std::getenv("TV_HOME_GAME_ENTRY"));
+    model.configureGame(game);
   }
   void Init(Application application)
   {
     app = application;
+    application.TerminateSignal().Connect(this, &HomeController::Terminate);
     Mount(application.GetWindow(), std::getenv("TV_HOME_MEASURE"));
   }
+  Window InputWindow() const { return setupWindow ? setupWindow : window; }
   void Dispatch(const std::string& key)
   {
     if(!model.key(key))
@@ -123,25 +130,93 @@ public:
   // The mock harness advances this after Render. The real window uses a timer.
   bool MeasureFrame()
   {
+    if(windowFailed) return false;
     const auto size = window.GetPositionSize();
     const char* marker = measurement.marker();
+    const char* checkpoint = measurement.checkpoint();
     const auto snapshot = Probe();
     const auto result = measurement.sample(snapshot, IsTransitioning(), size.width, size.height, !marker || nodes.count(marker), tracker.Read(), model.immediate);
-    if(result != Measurement::Result::Wait) LogMemory(snapshot);
+    if(result != Measurement::Result::Wait) LogMemory(snapshot, checkpoint);
     if(result == Measurement::Result::Next)
     {
       measurement.beginStep(); // exclude the previous driver probe and log writes
-      Dispatch(measurement.key());
+      if(*measurement.key()) Dispatch(measurement.key());
     }
     if(result == Measurement::Result::Wait || result == Measurement::Result::Next) return true;
     measurementFinished = result == Measurement::Result::Done;
     if(app) app.Quit();
     return false;
   }
-  bool MeasurementOk() const { return !measurement.active() || measurementFinished; }
+  bool MeasurementOk() const { return !windowFailed && (!measurement.active() || measurementFinished); }
 
 private:
-  View Create(const Element& e)
+  bool OpenSetupWindow()
+  {
+    setupWindow = Window::New(PositionSize(0, 0, 1920, 1080), "NOVA Gaming Hub");
+    if(!setupWindow)
+    {
+      std::cerr << "tv-home: --game-entry=window requires multiple-window support\n";
+      windowFailed = true;
+      if(app) app.Quit();
+      return false;
+    }
+    setupWindow.SetBackgroundColor(Vector4(0, 0, 0, 1));
+    setupWindow.KeyEventSignal().Connect(this, &HomeController::Key);
+    return true;
+  }
+
+  void CloseSetupWindow(bool restore)
+  {
+    if(!setupWindow) return;
+    setupWindow.KeyEventSignal().Disconnect(this, &HomeController::Key);
+    setupWindow.Hide();
+    LayoutController::Remove(setupWindow);
+    setupWindow.Reset();
+    if(restore)
+    {
+      window.Raise();
+      if(app) window.Activate();
+    }
+  }
+
+  void Terminate(Application)
+  {
+    if(!setupWindow) return;
+    for(auto& [name, node] : nodes)
+    {
+      if(!node.spec.setupWindow) continue;
+      if(node.spec.kind == Kind::Blur) node.view.ClearRenderEffect();
+      node.view.Unparent();
+      node.view.Reset();
+    }
+    CloseSetupWindow(false);
+  }
+
+  static ImageUrl GeneratedLayer(PixelData& source)
+  {
+    // One CPU staging buffer per batch. GenerateUrl creates a distinct
+    // texture for each view. The view owns its URL until removal.
+    if(!source)
+    {
+      constexpr unsigned width = 1920, height = 1080, bytes = width * height * 4;
+      auto pixels = new uint8_t[bytes];
+      for(unsigned y = 0; y < height; ++y)
+      {
+        auto row = pixels + y * width * 4;
+        for(unsigned x = 0; x < width; ++x)
+        {
+          row[4 * x]     = 45 + 95 * x / width;
+          row[4 * x + 1] = 28 + 40 * y / height;
+          row[4 * x + 2] = 130 + 95 * x / width;
+          row[4 * x + 3] = 255;
+        }
+      }
+      source = PixelData::New(pixels, bytes, width, height, Pixel::RGBA8888, PixelData::DELETE_ARRAY);
+    }
+    return ImageUrlUtils::GenerateUrl(source);
+  }
+
+  View Create(const Element& e, float unit, PixelData& layerSource)
   {
     View view;
     switch(e.kind)
@@ -150,7 +225,7 @@ private:
       {
         auto label = Label::New(e.content.c_str());
         label.SetTextColor(ColorFor(e.color));
-        label.SetFontSize(e.font * scale);
+        label.SetFontSize(e.font * unit);
         if(e.bold) label.SetFontWeight(Text::FontWeight::BOLD);
         label.SetVerticalTextAlignment(Text::Alignment::CENTER);
         if(e.center) label.SetHorizontalTextAlignment(Text::Alignment::CENTER);
@@ -190,11 +265,23 @@ private:
           else if(role != "gradient" && role != "soft")
             image.SetFittingMode(Ui::Image::FittingMode::FIT_KEEP_ASPECT_RATIO);
         }
-        image.SetResourceUrl(model.lib.imagePath(e.content).c_str());
+        if(e.generatedLayer()) image.SetResourceUrl(GeneratedLayer(layerSource));
+        else image.SetResourceUrl(model.lib.imagePath(e.content).c_str());
         // Prepare the visual before layout. Creating it during OnMeasure can
         // invalidate an already running layout pass when the resource is cached.
         (void)image.GetNaturalSize();
+        if(e.alpha != 1.f) image.SetProperty(Actor::Property::OPACITY, e.alpha);
         view = image;
+        break;
+      }
+      case Kind::Blur:
+      {
+        view = View::New();
+        auto effect = BackgroundBlurEffect::New();
+        effect.SetBlurDownscaleFactor(model.gameBlur);
+        // Keep updating as asynchronous setup photos arrive.
+        effect.SetBlurOnce(false);
+        view.SetRenderEffect(effect);
         break;
       }
       case Kind::Gradient:
@@ -212,7 +299,7 @@ private:
     }
     view.SetParentOrigin(ParentOrigin::TOP_LEFT);
     view.SetPivot(Pivot::TOP_LEFT);
-    if(e.radius > 0) view.SetCornerRadius(e.radius * scale);
+    if(e.radius > 0) view.SetCornerRadius(e.radius * unit);
     if(e.squareness > 0) view.SetCornerSquareness(e.squareness);
     return view;
   }
@@ -312,6 +399,9 @@ private:
     auto                        ox = (size.width - 1920 * scale) / 2, oy = (size.height - 1080 * scale) / 2;
     Nodes                       next;
     auto                        scene = model.scene(last, scale);
+    const bool separate = model.gameEntry == GameEntry::Window && model.setup.page != GameSetup::Closed;
+    const bool opening  = separate && !setupWindow;
+    if(opening && !OpenSetupWindow()) return;
     // Observe the existing draw order without detaching or hiding any actor.
     // A translucent dialog or a partial box does not count as an opaque cover.
     bool covered = false;
@@ -327,12 +417,14 @@ private:
     std::vector<std::string> order;
     bool                     changed       = switching;
     bool                     waitForBanner = false;
+    PixelData                layerSource;
     for(auto& e : scene)
     {
       auto          it = nodes.find(e.key);
       View          v;
       bool          attach = false;
-      const Vector3 target(ox + e.drawX() * scale, oy + e.drawY() * scale, 0.f);
+      const float unit = e.setupWindow ? 1.f : scale;
+      const Vector3 target((e.setupWindow ? 0.f : ox) + e.drawX() * unit, (e.setupWindow ? 0.f : oy) + e.drawY() * unit, 0.f);
       auto saved = e.tabContent ? returning.find(e.key) : returning.end();
       if(saved != returning.end() && SameVisual(saved->second.spec, e))
       {
@@ -362,7 +454,7 @@ private:
       }
       else
       {
-        v      = Create(e);
+        v      = Create(e, unit, layerSource);
         attach = changed = true;
         motion.Place(v, e, nullptr, target, true);
         if(model.motion && e.key == "banner" && it != nodes.end())
@@ -387,12 +479,12 @@ private:
           }
         }
       }
-      v.SetRequestedWidth(e.w * scale);
-      v.SetRequestedHeight(e.h * scale);
+      v.SetRequestedWidth(e.w * unit);
+      v.SetRequestedHeight(e.h * unit);
       v.SetRequestedX(target.x);
       v.SetRequestedY(target.y);
-      if(resized && e.radius > 0) v.SetCornerRadius(e.radius * scale);
-      if(attach) window.Add(v);
+      if(resized && e.radius > 0) v.SetCornerRadius(e.radius * unit);
+      if(attach) (e.setupWindow ? setupWindow : window).Add(v);
       order.push_back(e.key);
       next.emplace(e.key, Node{e, v});
     }
@@ -409,9 +501,13 @@ private:
     for(const auto& name : drawOrder)
     {
       auto old = nodes.find(name);
-      if(old != nodes.end()) motion.Remove(old->second, model.immediate);
+      if(old == nodes.end()) continue;
+      if(old->second.spec.kind == Kind::Blur) old->second.view.ClearRenderEffect();
+      motion.Remove(old->second, model.immediate);
     }
     nodes.swap(next);
+    next.clear();
+    if(!separate && setupWindow) CloseSetupWindow(true);
     previousX = ox;
     previousY = oy;
     // Keep matching ImageView handles alive across focus changes instead of reloading the page.
@@ -429,6 +525,12 @@ private:
         nodes.at(nodeName).view.RaiseToTop();
       }
       drawOrder = std::move(order);
+    }
+    if(opening)
+    {
+      setupWindow.Show();
+      setupWindow.Raise();
+      if(app) setupWindow.Activate();
     }
     motion.Play();
     if(waitForBanner)
@@ -593,9 +695,36 @@ public:
     {
       tracker.BeginSample();
       tracker.ObserveTree(window.GetRootLayer());
+      if(setupWindow) tracker.ObserveTree(setupWindow.GetRootLayer());
     }
     out.gameEntry = model.gameEntryName();
     out.gamePhase = model.gamePhase();
+    out.gameShared = model.gameShared;
+    // Inspect actual colour attachments, including intermediate passes. Never
+    // hold a handle beyond this sample or count these as artwork.
+    std::unordered_set<const void*> targets;
+    auto inspect = [&](Window surface)
+    {
+      auto tasks = surface.GetRenderTaskList();
+      for(uint32_t i = 0; i < tasks.GetTaskCount(); ++i)
+      {
+        auto buffer = tasks.GetTask(i).GetFrameBuffer();
+        if(!buffer) continue;
+        auto texture = buffer.GetColorTexture();
+        if(!texture || !targets.insert(texture.GetObjectPtr()).second) continue;
+        tracker.Observe(texture);
+        ++out.offscreenTextures;
+        out.offscreenMiB += TvDemo::PayloadBytes(texture.GetPixelFormat(), texture.GetWidth(), texture.GetHeight()) / 1048576.;
+      }
+    };
+    inspect(window);
+    if(setupWindow)
+    {
+      auto bounds = setupWindow.GetPositionSize();
+      out.gameWindowW = bounds.width;
+      out.gameWindowH = bounds.height;
+      inspect(setupWindow);
+    }
     auto count = [&](View view, Kind kind, Layer layer, GamePart part = GamePart::None)
     {
       if(kind != Kind::Image && kind != Kind::Gradient) return;
@@ -612,6 +741,9 @@ public:
     };
     for(auto& [key, n] : nodes)
     {
+      if(n.spec.gamePart == GamePart::SetupArt) ++out.gameLayers;
+      if(n.spec.generatedLayer()) ++out.generatedLayers;
+      if(n.spec.kind == Kind::Blur) out.gameBlur = model.gameBlur;
       const bool warm = n.spec.flow == Flow::Prefetch;
       const bool stress = model.all && key.rfind("load", 0) == 0;
       const auto layer = warm ? Layer::Prefetch : stress ? Layer::LoadAll : n.spec.covered ? Layer::Covered : Layer::Front;
@@ -651,7 +783,7 @@ public:
 
 private:
   // Read driver counters only at checkpoints or on the slower interactive timer.
-  void LogMemory(const Stats& snapshot)
+  void LogMemory(const Stats& snapshot, const char* checkpoint = nullptr)
   {
     auto write = [](const std::string& line)
     {
@@ -663,6 +795,7 @@ private:
     };
     const auto gpu = app ? TvDemo::Gpu::Sample() : TvDemo::Gpu::Report{};
     std::string key = "sample=" + std::to_string(memorySample++);
+    if(checkpoint) key += std::string(" checkpoint=") + checkpoint;
 #ifdef __linux__
     key += " pid=" + std::to_string(getpid());
 #endif
@@ -675,7 +808,12 @@ private:
          << " game_entry=" << snapshot.gameEntry << " game_phase=" << snapshot.gamePhase
          << " game_setup_mib=" << snapshot.gameSetupMiB << " game_backdrop_mib=" << snapshot.gameBackdropMiB
          << " game_cards_mib=" << snapshot.gameCardsMiB << " game_devices_mib=" << snapshot.gameDevicesMiB
-         << " game_shared_mib=" << snapshot.gameSharedMiB << " game_art_bound_mib=" << snapshot.gameArtBoundMiB;
+         << " game_shared_mib=" << snapshot.gameSharedMiB << " game_art_bound_mib=" << snapshot.gameArtBoundMiB
+         << " game_layers=" << snapshot.gameLayers << " game_generated_layers=" << snapshot.generatedLayers
+         << " game_art_textures=" << snapshot.gameArtTextures
+         << " game_shared=" << snapshot.gameShared << " game_blur=" << snapshot.gameBlur
+         << " game_window=" << snapshot.gameWindowW << 'x' << snapshot.gameWindowH
+         << " offscreen_textures=" << snapshot.offscreenTextures << " offscreen_mib=" << snapshot.offscreenMiB;
     tracker.Read().Log(line);
     write(line.str());
     gpu.Print(key, write);
@@ -749,6 +887,8 @@ private:
   Application                 app;
   Model                       model;
   Window                      window;
+  Window                      setupWindow;
+  bool                        windowFailed = false;
   Timer                       timer;
   Timer                       playHold;
   bool                        playDown = false, playPending = false;
