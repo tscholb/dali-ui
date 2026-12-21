@@ -5,6 +5,7 @@
 #include <dali-ui-foundation/public-api/layouts/layout-controller.h>
 #include <dali-ui-foundation/public-api/render-effects/background-blur-effect.h>
 #include <dali/devel-api/adaptor-framework/application.h>
+#include <dali/integration-api/adaptor-framework/adaptor.h>
 #include <dali/integration-api/debug.h>
 #include <dali/public-api/adaptor-framework/timer.h>
 #include <algorithm>
@@ -47,18 +48,23 @@ public:
     model.keepTabs = keepTabs;
     model.configureGame(game);
   }
+  ~HomeController() override
+  {
+    CancelWindowClose();
+  }
   void Init(Application application)
   {
     app = application;
     application.TerminateSignal().Connect(this, &HomeController::Terminate);
     Mount(application.GetWindow(), std::getenv("TV_HOME_MEASURE"));
   }
-  Window InputWindow() const { return setupWindow ? setupWindow : window; }
+  Window InputWindow() const { return setupWindow && !ClosingWindow() ? setupWindow : window; }
+  bool QuitRequested() const { return quitReason != nullptr; }
   void Dispatch(const std::string& key)
   {
     if(!model.key(key))
     {
-      if(app) app.Quit();
+      RequestQuit("home_back");
       return;
     }
     Render(key);
@@ -131,6 +137,7 @@ public:
   bool MeasureFrame()
   {
     if(windowFailed) return false;
+    if(ClosingWindow() && !closeIdle) FinishWindowClose();
     const auto size = window.GetPositionSize();
     const char* marker = measurement.marker();
     const char* checkpoint = measurement.checkpoint();
@@ -144,12 +151,30 @@ public:
     }
     if(result == Measurement::Result::Wait || result == Measurement::Result::Next) return true;
     measurementFinished = result == Measurement::Result::Done;
-    if(app) app.Quit();
+    if(app) RequestQuit(measurementFinished ? "measurement_done" : "measurement_error");
     return false;
   }
   bool MeasurementOk() const { return !windowFailed && (!measurement.active() || measurementFinished); }
 
 private:
+  void TraceWindow(const char* event) const
+  {
+    if(!memoryLog || model.gameEntry != GameEntry::Window) return;
+    const char* reason = quitReason ? quitReason : "none";
+#ifdef TV_DEMO_TIZEN
+    DALI_LOG_RELEASE_INFO("[HomeWindow] event=%s phase=%s quit=%s\n", event, model.gamePhase(), reason);
+#else
+    std::clog << "[HomeWindow] event=" << event << " phase=" << model.gamePhase() << " quit=" << reason << std::endl;
+#endif
+  }
+
+  void RequestQuit(const char* reason)
+  {
+    quitReason = reason;
+    TraceWindow("quit_requested");
+    if(app) app.Quit();
+  }
+
   bool OpenSetupWindow()
   {
     setupWindow = Window::New(PositionSize(0, 0, 1920, 1080), "NOVA Gaming Hub");
@@ -157,39 +182,92 @@ private:
     {
       std::cerr << "tv-home: --game-entry=window requires multiple-window support\n";
       windowFailed = true;
-      if(app) app.Quit();
+      RequestQuit("window_unavailable");
       return false;
     }
+    if(app) setupWindow.SetParent(window);
     setupWindow.SetBackgroundColor(Vector4(0, 0, 0, 1));
     setupWindow.KeyEventSignal().Connect(this, &HomeController::Key);
+    TraceWindow("opened");
     return true;
   }
 
-  void CloseSetupWindow(bool restore)
+  void CancelWindowClose()
   {
+    if(closeIdle && Adaptor::IsAvailable()) Adaptor::Get().RemoveIdle(closeIdle);
+    closeIdle = nullptr;
+  }
+
+  bool ClosingWindow() const
+  {
+    return setupWindow && model.setup.page == GameSetup::Closed;
+  }
+
+  void FinishWindowClose()
+  {
+    closeIdle = nullptr;
     if(!setupWindow) return;
-    setupWindow.KeyEventSignal().Disconnect(this, &HomeController::Key);
-    setupWindow.Hide();
-    LayoutController::Remove(setupWindow);
-    setupWindow.Reset();
-    if(restore)
+    TraceWindow("close_begin");
+    // Do not destroy the surface from its own key dispatch. Return focus
+    // to the main window before hiding the child, even on a TV backend.
+    auto child = std::move(setupWindow);
+    child.KeyEventSignal().Disconnect(this, &HomeController::Key);
+    window.Raise();
+    if(app) window.Activate();
+    child.Hide();
+    LayoutController::Remove(child);
+    child.Reset();
+    TraceWindow("closed");
+    if(Adaptor::IsAvailable()) Adaptor::Get().RequestProcessEventsAndUpdate();
+  }
+
+  void ScheduleWindowClose()
+  {
+    if(closeIdle) return;
+    TraceWindow("close_queued");
+    closeIdle = MakeCallback(this, &HomeController::FinishWindowClose);
+    if(!Adaptor::Get().AddIdle(closeIdle, false))
     {
-      window.Raise();
-      if(app) window.Activate();
+      // Registration failed. Let the next normal/measurement timer close
+      // the child instead of falling back to destruction in the key handler.
+      closeIdle = nullptr;
     }
+  }
+
+  void ReleaseSetupResources(Node& node)
+  {
+    if(node.spec.kind == Kind::Blur) node.view.ClearRenderEffect();
+    if(node.spec.gamePart != GamePart::SetupArt) return;
+    auto image = ImageView::DownCast(node.view);
+    if(node.spec.generatedLayer())
+    {
+      TvDemo::VisitTextures(image, [&](Dali::Texture& texture)
+      {
+        retiredGenerated.emplace_back(texture);
+      });
+    }
+    // DETACHED only governs the visual. Drop the ImageUrl attachment too,
+    // even when something else still holds the detached ImageView.
+    image.SetResourceUrl(Dali::String{});
   }
 
   void Terminate(Application)
   {
-    if(!setupWindow) return;
+    TraceWindow("terminate");
+    CancelWindowClose();
     for(auto& [name, node] : nodes)
     {
+      ReleaseSetupResources(node);
       if(!node.spec.setupWindow) continue;
-      if(node.spec.kind == Kind::Blur) node.view.ClearRenderEffect();
       node.view.Unparent();
       node.view.Reset();
     }
-    CloseSetupWindow(false);
+    if(setupWindow)
+    {
+      setupWindow.KeyEventSignal().Disconnect(this, &HomeController::Key);
+      LayoutController::Remove(setupWindow);
+      setupWindow.Reset();
+    }
   }
 
   static ImageUrl GeneratedLayer(PixelData& source)
@@ -400,6 +478,7 @@ private:
     Nodes                       next;
     auto                        scene = model.scene(last, scale);
     const bool separate = model.gameEntry == GameEntry::Window && model.setup.page != GameSetup::Closed;
+    if(separate && closeIdle) CancelWindowClose(); // Reopened before idle: reuse the still-live child.
     const bool opening  = separate && !setupWindow;
     if(opening && !OpenSetupWindow()) return;
     // Observe the existing draw order without detaching or hiding any actor.
@@ -498,16 +577,19 @@ private:
     }
     // Iterate in the old draw order, not map order. A fading image must
     // stay behind its caption and in front of its own border.
+    const auto retiredBefore = retiredGenerated.size();
     for(const auto& name : drawOrder)
     {
       auto old = nodes.find(name);
       if(old == nodes.end()) continue;
-      if(old->second.spec.kind == Kind::Blur) old->second.view.ClearRenderEffect();
+      ReleaseSetupResources(old->second);
       motion.Remove(old->second, model.immediate);
     }
     nodes.swap(next);
     next.clear();
-    if(!separate && setupWindow) CloseSetupWindow(true);
+    if(!separate && setupWindow) ScheduleWindowClose();
+    else if(retiredGenerated.size() != retiredBefore && Adaptor::IsAvailable())
+      Adaptor::Get().RequestProcessEventsAndUpdate();
     previousX = ox;
     previousY = oy;
     // Keep matching ImageView handles alive across focus changes instead of reloading the page.
@@ -575,12 +657,13 @@ private:
     channelPending = false;
     return false;
   }
-  void Key(Window, KeyEvent ev)
+  void Key(Window source, KeyEvent ev)
   {
+    if(ClosingWindow() && source == setupWindow) return;
     std::string key = ev.GetKeyName().CStr();
     if(measurement.active())
     {
-      if((key == "q" || key == "Q" || key == "Escape") && app) app.Quit();
+      if((key == "q" || key == "Q" || key == "Escape") && app) RequestQuit("measurement_cancel");
       return;
     }
     const bool play = key == "XF86AudioPlay" || key == "XF86AudioPlayPause" || key == "PlayPause";
@@ -662,7 +745,7 @@ private:
     }
     if(!model.help && key == "q")
     {
-      if(app) app.Quit();
+      RequestQuit("quit_key");
       return;
     }
     if(!model.help && key == "b")
@@ -700,6 +783,10 @@ public:
     out.gameEntry = model.gameEntryName();
     out.gamePhase = model.gamePhase();
     out.gameShared = model.gameShared;
+    retiredGenerated.erase(std::remove_if(retiredGenerated.begin(), retiredGenerated.end(),
+                                          [](const auto& weak) { return !weak.GetHandle(); }), retiredGenerated.end());
+    out.gameRetiredLive = static_cast<int>(retiredGenerated.size());
+    out.gameWindowClosing = ClosingWindow();
     // Inspect actual colour attachments, including intermediate passes. Never
     // hold a handle beyond this sample or count these as artwork.
     std::unordered_set<const void*> targets;
@@ -810,6 +897,7 @@ private:
          << " game_cards_mib=" << snapshot.gameCardsMiB << " game_devices_mib=" << snapshot.gameDevicesMiB
          << " game_shared_mib=" << snapshot.gameSharedMiB << " game_art_bound_mib=" << snapshot.gameArtBoundMiB
          << " game_layers=" << snapshot.gameLayers << " game_generated_layers=" << snapshot.generatedLayers
+         << " game_retired_live=" << snapshot.gameRetiredLive << " game_window_closing=" << snapshot.gameWindowClosing
          << " game_art_textures=" << snapshot.gameArtTextures
          << " game_shared=" << snapshot.gameShared << " game_blur=" << snapshot.gameBlur
          << " game_window=" << snapshot.gameWindowW << 'x' << snapshot.gameWindowH
@@ -830,6 +918,7 @@ private:
   }
   bool Tick()
   {
+    if(ClosingWindow() && !closeIdle) FinishWindowClose();
     // Keep the tour cursor and skip samples while the guide is on screen.
     if(model.help) return true;
     if(model.advanceUsb(300)) Render();
@@ -876,7 +965,7 @@ private:
         running = false;
         if(autoRun)
         {
-          app.Quit();
+          RequestQuit("tour_done");
           return false;
         }
       }
@@ -888,7 +977,10 @@ private:
   Model                       model;
   Window                      window;
   Window                      setupWindow;
+  CallbackBase*               closeIdle = nullptr;
+  std::vector<WeakHandle<Dali::Texture>> retiredGenerated;
   bool                        windowFailed = false;
+  const char*                 quitReason = nullptr;
   Timer                       timer;
   Timer                       playHold;
   bool                        playDown = false, playPending = false;

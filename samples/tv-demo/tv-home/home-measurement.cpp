@@ -220,7 +220,8 @@ void writeTabStats(std::ostream& out, const Stats& stats)
       << ',' << stats.gameEntry << ',' << stats.gamePhase << ',' << stats.gameSetupMiB << ',' << stats.gameBackdropMiB
       << ',' << stats.gameCardsMiB << ',' << stats.gameDevicesMiB << ',' << stats.gameSharedMiB << ',' << stats.gameArtBoundMiB
       << ',' << stats.gameLayers << ',' << stats.generatedLayers << ',' << stats.gameArtTextures << ',' << stats.gameShared << ',' << stats.gameBlur
-      << ',' << stats.gameWindowW << ',' << stats.gameWindowH << ',' << stats.offscreenTextures << ',' << stats.offscreenMiB;
+      << ',' << stats.gameWindowW << ',' << stats.gameWindowH << ',' << stats.offscreenTextures << ',' << stats.offscreenMiB
+      << ',' << stats.gameRetiredLive << ',' << stats.gameWindowClosing;
 }
 
 void Measurement::start(const char* path, bool isMock, bool tabs, bool gaming, bool includeSetup)
@@ -284,7 +285,7 @@ Measurement::Result Measurement::sample(const Stats& s, bool moving, int width, 
   peakRss          = std::max(peakRss, s.rssMiB);
   const bool ready = s.total > 0 && s.ready == s.total && (!s.gameBlur || s.offscreenTextures > 0);
   if(ready && readyMs < 0.) readyMs = ms;
-  stable = ready && !moving && !s.retiring ? stable + 1 : 0;
+  stable = ready && !moving && !s.retiring && !s.gameWindowClosing ? stable + 1 : 0;
   // Live and simulated clocks advance at different rates. Require a quiet tail in both.
   const bool first = current.timing == Step::Timing::FirstSample;
   const bool delayed = current.timing == Step::Timing::AfterFiveSeconds;

@@ -350,6 +350,8 @@ struct Stats
   double gameBackdropMiB{}, gameCardsMiB{}, gameDevicesMiB{}, gameSetupMiB{}, gameSharedMiB{};
   double gameArtBoundMiB{}; // Inclusive of shared handles. Not an additive bucket.
   int    gameLayers{}, generatedLayers{}, gameArtTextures{}, gameWindowW{}, gameWindowH{}, offscreenTextures{};
+  int    gameRetiredLive{};
+  bool   gameWindowClosing{};
   bool   gameShared{};
   float  gameBlur{};
   double offscreenMiB{};

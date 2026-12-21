@@ -41,7 +41,8 @@ void readProcessMemory(Stats& out);
 void writeTabStats(std::ostream& out, const Stats& stats);
 inline constexpr char tabColumns[] = ",keep_tabs,hidden_tabs,hidden_views,hidden_tab_mib,reused_tab_views"
                                      ",game_entry,game_phase,game_setup_mib,game_backdrop_mib,game_cards_mib,game_devices_mib,game_shared_mib,game_art_bound_mib"
-                                     ",game_layers,game_generated_layers,game_art_textures,game_shared,game_blur,game_window_w,game_window_h,offscreen_textures,offscreen_mib";
+                                     ",game_layers,game_generated_layers,game_art_textures,game_shared,game_blur,game_window_w,game_window_h,offscreen_textures,offscreen_mib"
+                                     ",game_retired_live,game_window_closing";
 
 struct Step
 {

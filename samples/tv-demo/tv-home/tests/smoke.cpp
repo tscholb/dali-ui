@@ -42,7 +42,10 @@ int main(int argc, char** argv)
       window.KeyEventSignal().Emit(window, event);
     };
     auto send = [&](const std::string& key)
-    {emitKey(key,true);emitKey(key,false); };
+    {
+      emitKey(key, true);
+      emitKey(key, false);
+    };
     // UiTestApplication initially renders only the primary scene. Register
     // the actual second test window and release its scene on close.
     Dali::Integration::Scene secondary;
@@ -346,14 +349,45 @@ int main(int argc, char** argv)
         for(const auto& target : targets)
           if(target.GetHandle()) throw std::runtime_error("Cancelled setup retained a colour attachment");
         run("F7");
+        if(separate)
+        {
+          auto originalWindow = weakInput();
+          send("Escape");
+          if(!originalWindow.GetHandle() || !controller.Probe(false).gameWindowClosing)
+            throw std::runtime_error("Setup window was destroyed inside key dispatch");
+          send("F7");
+          frame(16);
+          if(!originalWindow.GetHandle() || originalWindow.GetHandle() != controller.InputWindow() ||
+             controller.Probe(false).gameWindowClosing || !hasLabel("게이밍 허브 시작하기"))
+            throw std::runtime_error("Stale close destroyed reopened setup");
+        }
         run("Home");
         if(secondary || controller.Probe().gameArtTextures) throw std::runtime_error("Setup survived Home");
-        run("F7");
+        // Enter through the tab preview, as on TV. F7 bypasses these screens.
+        for(auto key : {"Up", "Up", "Right", "Right", "Right", "Return"}) run(key);
+        if(!hasLabel("게이밍 허브 시작하기")) throw std::runtime_error("Game tab did not open setup");
         auto completed = weakInput();
         run("Return");
         if(!hasLabel("컨트롤러 설정")) throw std::runtime_error("Missing controller setup");
+        run("Right");
         run("Return");
         if(!hasLabel("어떤 게임을 좋아하세요?")) throw std::runtime_error("Missing game preference");
+        run("Right");
+        // Simulate a delayed view destructor. A detached ImageView can still
+        // own its ImageUrl; observe actual textures without retaining them.
+        std::vector<Dali::Ui::ImageView> delayedViews;
+        std::vector<Dali::WeakHandle<Dali::Texture>> generated;
+        {
+          auto page = controller.InputWindow().GetRootLayer();
+          for(uint32_t i = 0; i < page.GetChildCount(); ++i)
+          {
+            auto image = Dali::Ui::ImageView::DownCast(page.GetChildAt(i));
+            if(!image || std::string(image.GetResourceUrl().CStr()).rfind("dali://", 0) != 0) continue;
+            delayedViews.push_back(image);
+            TvDemo::VisitTextures(image, [&](Dali::Texture& t) { generated.emplace_back(t); });
+          }
+        }
+        if(int(generated.size()) != first.generatedLayers) throw std::runtime_error("Missing independent layer textures");
         // Exercise both dismissal paths in the independent/shared smoke runs.
         if(game.gameShared)
         {
@@ -362,8 +396,16 @@ int main(int argc, char** argv)
           run("Right");
         }
         const auto closed = run("Return");
-        if(closed.gameLayers || closed.offscreenTextures || secondary || (separate && completed.GetHandle()))
+        if(closed.gameLayers || closed.offscreenTextures || closed.gameRetiredLive || closed.gameWindowClosing ||
+           secondary || (separate && completed.GetHandle()))
           throw std::runtime_error("Dismissed setup retained a window, artwork or blur");
+        for(const auto& texture : generated)
+          if(texture.GetHandle()) throw std::runtime_error("Detached setup view retained an independent texture");
+        const auto nextCard = run("Right");
+        if(controller.QuitRequested() || controller.InputWindow() != harness.GetWindow() ||
+           nextCard.gameLayers || !hasLabel("추천 게임") || std::string(nextCard.gamePhase) != "hub")
+          throw std::runtime_error("Did not return to hub navigation");
+        run("Left");
       }
       const auto hub = run("F7");
       if(hub.gameArtBoundMiB || hub.gameWindowW || hub.offscreenTextures || secondary ||
