@@ -25,6 +25,7 @@
 #include <string_view>
 
 // INTERNAL HEADERS
+#include <dali-ui-foundation/internal/image-tracker.h>
 
 namespace DALI_NAMESPACE
 {
@@ -768,6 +769,11 @@ void TextureCacheManager::RemoveUnusedCache(TextureCacheManager::TextureInfo& te
   // If the state allows us to remove the TextureInfo data, we do so.
   if(removeTextureInfo)
   {
+    if(DALI_UNLIKELY(ImageTracker::Enabled()))
+    {
+      DALI_LOG_RELEASE_INFO("[ImageTracker] v=1 event=evict key=%016llx id=%d\n",
+                            ImageTracker::Key(textureInfo.url.GetUrl()), textureInfo.textureId);
+    }
     // If url location is BUFFER, decrease reference count of EncodedImageBuffer.
     if(textureInfo.url.IsBufferResource())
     {

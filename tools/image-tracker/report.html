@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Image Tracker · 이미지 분석</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6fa;color:#18243a;font:14px/1.58 system-ui,"Noto Sans CJK KR",sans-serif;word-break:keep-all;font-variant-numeric:tabular-nums}
+h1,h2,h3,p{margin:0}
+h1{font-size:26px;letter-spacing:-1px}
+h2{font-size:17px}
+h3{font-size:14px;margin:20px 0 8px}
+button,select,input{font:inherit;color:inherit;cursor:pointer;border:1px solid #d8dfe9;border-radius:8px;background:white;padding:8px 12px}
+button:hover,select:hover{background:#f2f4fd}
+button:focus-visible,input:focus-visible,select:focus-visible,tr:focus-visible{outline:3px solid #8197ee;outline-offset:-3px}
+input{cursor:text;min-width:135px;width:190px}
+.wrap{max-width:1590px;padding:0 4.5%;margin:auto}
+header{background:#132038;color:white}
+header .wrap,.brand,.between,.tabs,.filters,.legend,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header .wrap,.between,footer{justify-content:space-between}
+header .wrap{min-height:68px}
+.brand{font-size:19px;font-weight:700;letter-spacing:-.35px}
+.tag,.badge{padding:4px 9px;font-size:12px;border-radius:6px;font-weight:600;white-space:nowrap}
+.tag{background:#2b3b57;color:#d3dfff}
+header small{color:#bccae0}
+.title{margin:31px 0 20px}
+.muted,small,.legend,footer{color:#61718b;font-size:13px}
+small{display:block}
+.grid{display:grid;gap:18px;grid-template-columns:minmax(0, 1fr) 335px;align-items:start}
+.box{border:1px solid #e0e5ee;border-radius:14px;background:white;box-shadow:0 3px 7px #22315004;overflow:hidden}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);margin-bottom:22px}
+.metric{padding:19px 24px;border-left:1px solid #e9edf4}
+.metric:first-child{border:0}
+.metric strong{display:block;font-size:27px;letter-spacing:-.7px;margin:3px 0}
+.metric strong span{font-size:15px;letter-spacing:0}
+.metric label{font-weight:600;color:#475974;font-size:13px}
+.track,.band{display:flex;height:7px;border-radius:9px;overflow:hidden;background:#edf1f6}
+.track{margin:15px 0 10px}
+.band{margin:6px 0 12px}
+.track i,.band i,.legend i{background:var(--c)}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}
+.legend{gap:8px 18px}
+.legend b{color:#273d56}
+.tabs{padding:12px 18px 0;border-bottom:1px solid #e4eaf2;gap:17px}
+.tabs button{font-weight:600;background:transparent;padding:8px 2px 12px;border:0;color:#64748d;border-radius:0;border-bottom:3px solid transparent}
+.tabs .active{color:#354fd5;border-color:#415ae7}
+.filters{padding:15px 18px;gap:8px}
+.filters input{flex:1}
+.filters *{font-size:13px}
+.scroll{overflow:auto}
+table{border-collapse:collapse;text-align:left;width:100%;font-size:13px;white-space:nowrap}
+th{background:#f7f9fc;color:#52647e;font-size:12px;font-weight:600}
+th,td{padding:12px 13px;border-bottom:1px solid #e9edf4}
+th:first-child,td:first-child{padding-left:20px}
+td{height:60px}
+td:first-child b{display:block;max-width:210px;text-overflow:ellipsis;overflow:hidden}
+td small{font-size:11px}
+.number{text-align:right}
+tbody tr{cursor:pointer}
+tbody tr:hover{background:#f5f7ff}
+tr.selected{background:#edf1ff}
+tr.selected td:first-child{box-shadow:inset 3px 0 #435de4}
+td:last-child{padding-right:20px}
+.highlight{color:#2f4dcc;font-weight:650}
+.badge{color:var(--c);background:var(--bg)}
+footer{padding:12px 18px}
+footer button{padding:4px 10px}
+button:disabled{color:#b4bfcc;cursor:default}
+.pad{padding:20px}
+.detail{overflow-wrap:anywhere;word-break:normal}
+.detail h2{font-size:19px;margin-top:11px}
+.detail h3{border-top:1px solid #e5eaf1;padding-top:15px}
+.pair{display:flex;justify-content:space-between;gap:12px;font-size:13px;padding:4px 0}
+.pair span{color:#60718c;flex-shrink:0}
+.pair b{text-align:right;font-weight:600}
+.pair em{font-style:normal;color:#354fd5;font-weight:650}
+.advice{margin:10px 0 0;background:#eff3ff;color:#2c449c;border-radius:8px;padding:12px;font-size:13px}
+.advice div+div{margin-top:7px}
+.notice{margin:0 0 18px;background:#fff6dd;color:#825611;padding:12px 18px;border-radius:8px}
+aside{display:grid;gap:14px}
+summary{cursor:pointer;font-weight:650}
+.foot{margin:22px 0 42px}
+.foot p{margin-top:10px}
+.empty{padding:36px;text-align:center}
+.id{font:12px monospace;color:#677591}
+.link{color:#324bc7}
+.links{display:flex;gap:12px;font-size:13px}
+a{text-decoration:none}
+a:hover{text-decoration:underline}
+
+@media(max-width:1220px){.wrap{padding:0 2%}
+.grid{grid-template-columns:minmax(0,1fr) 290px}
+.metric{padding:15px}
+.pad{padding:16px}
+td:first-child b{max-width:156px}
+th,td{padding:10px 8px}
+}
+
+@media(max-width:1030px){.grid{grid-template-columns:1fr}
+aside{grid-template-columns: minmax(0,1fr) minmax(0,1.4fr)}
+.wrap{padding:0 4%}
+.metrics{grid-template-columns:repeat(2,1fr)}
+}
+
+@media(max-width:680px){.title{margin-top:20px}
+.tag{font-size:10px}
+.metric strong{font-size:21px}
+.metric{padding:12px}
+.metric small{font-size:11px}
+aside{display:flex;flex-direction:column}
+.tabs{gap:8px;font-size:12px}
+.filters{padding:12px}
+.filters input{width:100%;flex-basis:100%}
+.wrap{padding:0 3%}
+header small{display:none}
+th:first-child,td:first-child{padding-left:12px}
+.title h1{font-size:23px}
+.title p{font-size:12px}
+}
+
+</style>
+<header><div class="wrap"><div class="brand">
+<svg width="29" height="29" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="3" y="3" width="23" height="23" rx="6" fill="#718aff"/><path d="m6 20 6-7 4 4 4-5 5 8" stroke="white" stroke-width="2.2" stroke-linejoin="round"/><circle cx="11" cy="9" r="2" fill="white"/><circle cx="23" cy="22" r="6" fill="#142139" stroke="#70ebd4" stroke-width="2.5"/><path d="m27 27 4 4" stroke="#70ebd4" stroke-width="2.5"/></svg>
+Image Tracker <span class="tag">DALi</span></div><div class="brand"><small>로컬 분석 보고서</small><span class="tag" id="mode"></span></div></div></header>
+<main class="wrap">
+<div class="between title"><div><h1>이미지 사용 분석</h1><p class="muted" id="subtitle"></p></div>
+<div class="links"><a class="link" href="images.csv" download>CSV 저장 ↓</a><a class="link" href="report.json" download>JSON 저장 ↓</a></div></div>
+<div id="notice"></div>
+<section class="metrics box" id="metrics"></section>
+<div class="grid"><section class="box">
+<nav class="tabs" id="tabs"></nav>
+<div class="filters"><input id="search" type="search" placeholder="이름, 폴더, 포맷, ID 검색" aria-label="리소스 검색">
+<select id="src" aria-label="출처"><option value="">전체 출처</option></select>
+<select id="pid" aria-label="프로세스"><option value="">전체 PID</option></select>
+<select id="sort" aria-label="정렬"><option value="peak">최대 용량순</option><option value="decodes">디코딩 횟수순</option><option value="decode_us">누적 디코딩 시간순</option><option value="requests">요청 많은 순</option><option value="file_bytes">파일 크기순</option><option value="lossless_save">무손실 절감순</option><option value="lossy_save">손실 절감순</option><option value="astc_save">ASTC 절감순</option><option value="resize_save">축소 절감순</option></select></div>
+<div class="scroll"><table><thead><tr><th>이미지</th><th>출처</th><th>포맷</th><th class="number">요청</th><th class="number">파일</th><th class="number">최대 용량</th><th class="number" id="op">절감 후보</th></tr></thead>
+<tbody id="rows"></tbody></table></div><div class="empty muted" id="empty" hidden>조건에 맞는 이미지가 없어요.</div>
+<footer><div id="counts"></div><div><button id="prev">이전</button> <button id="next">다음</button></div></footer></section>
+<aside><section class="box pad"><h2>출처별 분포</h2><small>현재 목록의 행 수 기준</small><div class="track" id="track"></div><div class="legend" id="legend"></div></section>
+<section class="box pad detail" id="detail"></section></aside></div>
+<details class="box pad foot"><summary>측정 기준 및 프로세스별 집계</summary>
+<div id="processes"></div>
+<p>Matched는 전체 경로 키 또는 다운로드 완료 기록으로 실행 이력과 폴더의 파일이 연결된 경우입니다. 요청이 성공했거나 실제로 화면에 표시됐다는 뜻은 아닙니다. Log only는 관측 이력만, Untracked는 폴더에서 찾은 파일만 있습니다. 이름이 같아도 경로가 다르면 자동으로 연결하지 않습니다.</p>
+<p>Adaptor의 시간은 헤더 검사와 크기 조정을 포함합니다. 서버 수신 본문 크기는 실제 네트워크 전송량과 다를 수 있습니다. 디코딩 결과의 크기는 첫 번째 plane 기준입니다.</p>
+<p>요청 수는 DALi의 캐시 조회를 포함합니다. 서버 주소를 사용해도 실제 통신 여부는 별도 확인이 필요합니다. HAR의 전송량은 값이 있는 응답만 더했습니다. 원본이 없는 확장자 추정은 *로 표시합니다.</p>
+<p>최대 용량은 각 리소스가 차지한 DALi 캐시 페이로드의 관측 최댓값입니다. 기존 프로파일러는 표본별 이미지 텍스처 합계를 사용합니다. 서로 다른 시점의 최대값을 합산하지 마세요. 실제 GPU 메모리나 프로세스 전체 메모리를 나타내지 않습니다.</p>
+<p>WebP 크기는 PC에서 재인코딩해 비교합니다. RGB 일치 여부와 PSNR은 디코드된 픽셀을 기준으로 합니다. ASTC와 축소 후보는 가장 큰 단일 업로드 기준의 대안으로, 파일 절감량과 별개입니다. 품질·지원 여부·확대 상태는 실기 검토가 필요합니다.</p>
+</details>
+</main>
+<script type="application/json" id="payload">__TRACKER_DATA__</script>
+<script>
+'use strict';
+const el = id => document.getElementById(id), data = JSON.parse(el('payload').textContent), all = data.rows,
+      procs = data.processes;
+const src = {
+  local: ['로컬', '#2851c8', '#e4ecff'],
+  server: ['서버', '#007865', '#d8f6ed'],
+  buffer: ['버퍼', '#854bc1', '#f1e6fd'],
+  external: ['외부 텍스처', '#a45805', '#fff0d9'],
+  unknown: ['미확인', '#64728a', '#e6ecf2']
+};
+const labels = {
+  trace: 'DALi UI',
+  adaptor: 'Adaptor',
+  profile: '프로파일러',
+  request: '요청 로그',
+  har: 'HAR',
+  inventory: '파일 목록'
+};
+const esc = v => String(v)
+                     .replaceAll('&', '&amp;')
+                     .replaceAll('<', '&lt;')
+                     .replaceAll('>', '&gt;')
+                     .replaceAll('"', '&quot;')
+                     .replaceAll('\'', '&#39;');
+const bytes = v => v == null ? '—' :
+    v >= 1048576             ? (v / 1048576).toFixed(2) + ' MiB' :
+    v >= 1024                ? (v / 1024).toFixed(1) + ' KiB' :
+                               v + ' B';
+const cnt = v => v.toLocaleString('ko-KR'), sum = (arr, k) => arr.reduce((n, r) => n + (r[k] || 0), 0);
+const dim = v => v.join(' × '),
+      pair = (a, b) => '<div class="pair"><span>' + esc(a) + '</span><b>' + esc(b) + '</b></div>';
+const badge = k =>
+    '<span class="badge" style="--c:' + src[k][1] + ';--bg:' + src[k][2] + '">' + src[k][0] + '</span>';
+const matchNames = {matched: 'Matched', log_only: 'Log only', untracked: 'Untracked'};
+const format = r => r.codec || r.decoders.join(' / ') || r.header || (r.mime || '').split('/')[1] || (r.format_hint ? r.format_hint + '*' : '—');
+const measured = r => ['trace', 'profile'].includes(r.evidence) && (r.uploads || r.variants.length);
+const observed = all.filter(r => r.evidence !== 'inventory');
+const savings = ['lossless_save', 'lossy_save', 'astc_save', 'resize_save'];
+const method = {
+  lossless_save: '무손실',
+  lossy_save: '손실',
+  astc_save: 'ASTC',
+  resize_save: '축소'
+};
+const population = observed.length ? observed : all;
+const candidates = r => r.lossless_save > 0 && (!observed.length || r.evidence !== 'inventory');
+const compared = population.filter(r => r.trials?.some(t => t.codec === 'WebP lossless')).length;
+const hasRequests = all.some(r => ['trace', 'request'].includes(r.evidence) || r.requests);
+const hasUploads = all.some(r => r.evidence === 'trace');
+const metrics = (title, value, note) => '<div class="metric"><label>' + title + '</label><strong>' + value +
+    '</strong><small>' + note + '</small></div>';
+el('mode').textContent = {
+  demo: '합성 데이터',
+  capture: 'SDB 수집',
+  inventory: '기기 파일 목록',
+  analyze: '오프라인 분석'
+}[data.mode];
+el('subtitle').textContent = '폴더 탐색 ' + cnt(data.scanned) + '개 · 이미지 후보 ' + cnt(data.file_count) +
+    '개 · 디코딩 시도 ' + cnt(sum(all, 'decodes')) + '건 · 요청과 파일의 일치 여부를 비교합니다.';
+let warn = [];
+if (data.mode === 'demo') warn.push('합성 예제입니다. 실제 기기 측정값이 아닙니다.');
+if (sum(procs, 'errors') + sum(procs, 'unmatched'))
+  warn.push('불완전한 로그 또는 짝이 없는 해제 이벤트가 있습니다. 누락된 구간을 확인하세요.');
+const {no_image_log, device_header_unavailable, ...skipped} = data.skipped;
+if (no_image_log) warn.push('이미지 로그가 없습니다. PID와 앱의 DALI_IMAGE_TRACKER=1 설정을 확인하세요.');
+if (device_header_unavailable) warn.push('기기에서 헤더를 읽지 못해 확장자와 로그로만 분류했습니다. 확장자가 없는 캐시 파일이 누락될 수 있습니다.');
+if (Object.keys(skipped).length) warn.push('누락 항목 ' + JSON.stringify(skipped));
+if (!observed.length) warn.push('파일 목록만 있습니다. 실행 중 사용 여부는 알 수 없습니다.');
+if (all.some(r => r.partial)) warn.push('경로가 잘린 표본이 있습니다. 파일명만으로 원본을 연결하지 않습니다.');
+if (!procs.length && observed.length) warn.push('HAR에서 확인한 요청입니다. DALi 사용 여부는 알 수 없습니다.');
+if (warn.length) el('notice').innerHTML = '<div class="notice">' + warn.map(esc).join('<br>') + '</div>';
+el('metrics').innerHTML = metrics('관측 리소스', cnt(observed.length), 'PID 및 주소별 집계') +
+    metrics('DALi 이미지 요청', hasRequests ? cnt(sum(all, 'requests')) : '—',
+            hasRequests ? '캐시 항목 일치 ' + cnt(sum(all, 'cached')) + '건' : '요청 기록 없음') +
+    metrics('업로드 기록', hasUploads ? cnt(sum(all, 'uploads')) : '—', 'DALi 계측 이벤트 기준') +
+    metrics('무손실 파일 절감 후보', compared ? cnt(all.filter(candidates).length) : '—',
+            compared ? (observed.length ? '관측 중 ' : '파일 중 ') + compared + '건 비교' : '무손실 비교 기록 없음');
+for (const k of Object.keys(src))
+  if (all.some(r => r.source === k)) el('src').add(new Option(src[k][0], k));
+for (const id of new Set(all.map(r => r.pid)))
+  el('pid').add(new Option(id === '-' ? 'PID 미지정' : 'PID ' + id, id));
+el('pid').hidden = el('pid').length < 3;
+if (!all.some(r => r.peak)) el('sort').value = 'file_bytes';
+const scopes = [
+  ['Matched', r => r.status === 'matched'], ['Log only', r => r.status === 'log_only'],
+  ['Untracked', r => r.status === 'untracked'],
+  ['무손실 후보', candidates], ['전체', () => true]
+];
+let scope = all.some(scopes[0][1]) ? 0 : observed.length ? 1 : 2, offset = 0, selected = null, rows = [], page = 12;
+function details(r) {
+  el('detail').hidden = !r;
+  if (!r) return;
+  let html = '<div class="between">' + badge(r.source) + '<span class="muted">' + labels[r.evidence] +
+      '</span></div><h2>' + esc(r.name) + '</h2><div class="id">' + esc(r.key) + ' · PID ' + esc(r.pid) +
+      '</div>';
+  html += pair('대조 결과', matchNames[r.status]);
+  if (r.files.length) html += pair('폴더 내 경로', r.files.join(', '));
+  if (r.match_by) html += pair('일치 근거', r.match_by==='path' ? '전체 경로 키' : '다운로드 완료 경로');
+  if (r.status === 'untracked') html += '<div class="advice">관측 구간에 연결된 로그가 없습니다. 실제 미사용 여부는 알 수 없습니다.</div>';
+  if (r.status === 'log_only') html += '<div class="advice">관측 기록은 있으나 지정한 폴더에서 연결된 파일을 찾지 못했습니다.</div>';
+  if (r.downloads || r.decodes || r.open_errors) {
+    html += '<h3>Adaptor 로딩 이력</h3>';
+    if (r.downloads) html += pair('다운로드 시도 / 성공 / 실패', [r.downloads,r.download_ok,r.download_errors].join(' / '));
+    if (r.body_bytes) html += pair('수신 본문 합계', bytes(r.body_bytes));
+    if (r.open_errors) html += pair('파일 열기 실패', r.open_errors + '건');
+    if (r.decodes) html += pair('디코딩 시도 / 실패', r.decodes+' / '+r.decode_errors) +
+        pair('디코딩 구간 누계', (r.decode_us/1000).toFixed(2)+' ms');
+    for (const [codec,w,h,ow,oh,planes] of r.decoded) {
+      html += pair(codec+' · '+planes+' plane', (w && h ? dim([w,h]) : '—')+' → '+dim([ow,oh]));
+    }
+  }
+  html += '<h3>원본 및 사용 정보</h3>' + pair('포맷', format(r)) +
+      pair('원본 크기', r.width ? dim([r.width, r.height]) : '—') + pair('파일 용량', bytes(r.file_bytes));
+  if (r.alpha != null) html += pair('투명 픽셀', r.alpha ? '있음' : '없음');
+  if (r.duplicate) html += pair('중복 그룹', r.duplicate);
+  if (r.device_bytes != null) html += pair('기기 파일', bytes(r.device_bytes));
+  if (r.har_count)
+    html += pair('HAR 요청 / 캐시', r.har_count + ' / ' + r.har_cache) +
+        pair('확인된 전송량', bytes(r.transfer_bytes));
+  if (r.forced) html += pair('강제 갱신', r.forced);
+  if (r.requests)
+    html += pair('요청 / 캐시 일치', r.requests + ' / ' + r.cached) +
+        pair('요청 크기', r.requested_sizes.map(dim).join(', '));
+  if (r.layout[0]) html += pair('레이아웃 축별 최대', dim(r.layout));
+  if (r.evidence === 'trace') html += pair('업로드 / 캐시 제거', r.uploads + ' / ' + r.evictions);
+  if (measured(r)) {
+    html += '<h3>텍스처 페이로드</h3>' + pair('최대 / 마지막', bytes(r.peak) + ' / ' + bytes(r.current));
+    for (const [w, h, f, p, n] of r.variants) html += pair(dim([w, h]) + ' · ' + f, bytes(n));
+  }
+  if (r.trials?.length) {
+    html += '<h3>WebP 재인코딩 비교</h3>';
+    const max = Math.max(r.file_bytes, ...r.trials.map(t => t.bytes));
+    for (const t of [{codec: '원본', bytes: r.file_bytes}, ...r.trials]) {
+      html += pair(t.codec, bytes(t.bytes)) +
+          '<div class="band"><i style="--c:' + (t.saved > 0 ? '#0c9980' : '#7c92cf') +
+          ';width:' + 100 * t.bytes / max + '%"></i></div>';
+      if (t.saved != null)
+        html += pair(
+            t.exact_rgb ? 'RGB 일치' : t.psnr_db + ' dB',
+            bytes(Math.abs(t.saved)) + (t.saved >= 0 ? ' 절감' : ' 증가'));
+    }
+  }
+  if (r.astc_bytes || r.target) {
+    html += '<h3>단일 업로드 절감 가정</h3>';
+    if (r.astc_bytes) html += pair('ASTC ' + r.block + '×' + r.block, bytes(r.astc_save));
+    if (r.target) html += pair(dim(r.target) + ' · ' + data.scale + '배', bytes(r.resize_save));
+  }
+  if (!r.advice.length) html += '<div class="advice">현재 조건에서 확인된 절감 후보가 없습니다.</div>';
+  if (r.advice.length)
+    html += '<div class="advice">' + r.advice.map(n => '<div>' + esc(n) + '</div>').join('') + '</div>';
+  el('detail').innerHTML = html;
+}
+function draw() {
+  let sort = el('sort').value;
+  el('op').textContent = savings.includes(sort) ? method[sort] + ' 절감' : '절감 후보';
+  el('rows').innerHTML =
+      rows.slice(offset, offset + page)
+          .map((r, i) => {
+            let k = savings.includes(sort) ? sort : savings.find(v => r[v]);
+            return '<tr tabindex="0" data-index="' + (offset + i) + '" class="' +
+                (selected === r ? 'selected' : '') + '"><td><b>' + esc(r.name) + '</b><small>' +
+                matchNames[r.status] + ' · ' + labels[r.evidence] + '</small></td><td>' + badge(r.source) +
+                '</td><td>' + esc(format(r)) + '</td><td class="number">' + (r.requests || '—') +
+                '</td><td class="number">' + bytes(r.file_bytes) + '</td><td class="number">' +
+                (measured(r) ? bytes(r.peak) : '—') + '</td><td class="number">' +
+                (r[k] ? '<span class="highlight">' + bytes(r[k]) + '</span><small>' + method[k] + '</small>' :
+                        '—') +
+                '</td></tr>';
+          })
+          .join('');
+  el('empty').hidden = !!rows.length;
+  el('counts').textContent = rows.length ?
+      (offset + 1) + '–' + Math.min(offset + page, rows.length) + ' / ' + cnt(rows.length) + '행' :
+      '0행';
+  el('prev').disabled = !offset;
+  el('next').disabled = offset + page >= rows.length;
+  details(selected);
+}
+function filter() {
+  offset = 0;
+  el('tabs').innerHTML =
+      scopes
+          .map(
+              ([title, test], i) => '<button data-id="' + i + '" class="' + (i === scope ? 'active' : '') + '">' +
+                  title + ' ' + all.filter(test).length + '</button>')
+          .join('');
+  const term = el('search').value.trim().toLowerCase(), sort = el('sort').value;
+  rows = all.filter(scopes[scope][1])
+             .filter(
+                 r => (!el('src').value || r.source === el('src').value) &&
+                     (!el('pid').value || r.pid === el('pid').value) && [
+                       r.name, r.key, format(r), r.duplicate, ...r.files, ...r.decoders, ...r.variants.map(t => t[2])
+                     ].join(' ').toLowerCase().includes(term));
+  rows.sort(
+      (a, b) => (b[sort] || 0) - (a[sort] || 0) || (b.file_bytes || 0) - (a.file_bytes || 0) ||
+          a.name.localeCompare(b.name));
+  selected = rows[0];
+  let bar = '', legend = '';
+  for (let [k, [name, color]] of Object.entries(src)) {
+    let n = rows.filter(r => r.source === k).length;
+    if (!n) continue;
+    bar += '<i style="--c:' + color + ';width:' + 100 * n / rows.length + '%"></i>';
+    legend += '<span><i style="--c:' + color + '"></i>' + name + ' <b>' + cnt(n) + '</b></span>';
+  }
+  el('track').innerHTML = bar;
+  el('legend').innerHTML = legend;
+  draw();
+}
+el('tabs').onclick = e => {
+  if (e.target.dataset.id !== undefined) {
+    scope = Number(e.target.dataset.id);
+    filter()
+  }
+};
+el('rows').onclick = e => {
+  const tr = e.target.closest('tr');
+  if (!tr) return;
+  selected = rows[Number(tr.dataset.index)];
+  for (const el of tr.parentElement.children) el.classList.toggle('selected', el === tr);
+  details(selected);
+  if (innerWidth < 1030) el('detail').scrollIntoView({block: 'start'})
+};
+el('rows').onkeydown = e => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    e.target.click()
+  }
+};
+el('search').oninput = filter;
+for (let k of ['src', 'pid', 'sort']) el(k).onchange = filter;
+for (let k of ['prev', 'next'])
+  el(k).onclick = () => {
+    offset += page * (k === 'prev' ? -1 : 1);
+    selected = rows[offset];
+    draw()
+  };
+el('processes').innerHTML =
+    procs
+        .map(
+            p => pair(
+                'PID ' + p.pid + ' · 이벤트 ' + p.events + ' · 표본 ' + p.snapshots + ' · 오류 ' + p.errors +
+                    ' · 짝 없는 제거 ' + p.unmatched,
+                p.ui ? '캐시 최대 ' + bytes(p.cache_peak) + ' / 마지막 ' + bytes(p.cache_end) : '캐시 계측 없음'))
+        .join('');
+filter();
+</script>
+</html>

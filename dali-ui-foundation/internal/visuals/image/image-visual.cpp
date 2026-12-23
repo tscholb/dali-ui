@@ -39,6 +39,7 @@
 #include <dali-ui-foundation/integration-api/visuals/image-visual-actions-integ.h>
 #include <dali-ui-foundation/integration-api/visuals/image-visual-properties-integ.h>
 #include <dali-ui-foundation/integration-api/visuals/visual-properties-integ.h>
+#include <dali-ui-foundation/internal/image-tracker.h>
 #include <dali-ui-foundation/internal/texture-manager/texture-manager-impl.h>
 #include <dali-ui-foundation/internal/visuals/image/image-visual-shader-factory.h>
 #include <dali-ui-foundation/internal/visuals/image/image-visual-shader-feature-builder.h>
@@ -1245,6 +1246,15 @@ void ImageVisual::OnApplyFittingMode(const Vector2& controlSize, const Insets& p
 
 void ImageVisual::OnSetTransform()
 {
+  if(DALI_UNLIKELY(ImageTracker::Enabled()) && mImageUrl.IsValid())
+  {
+    const auto bounds = mImpl->GetTransformVisualSize(mImpl->mControlSize);
+    if(bounds.width > 0 && bounds.height > 0 && std::isfinite(bounds.width) && std::isfinite(bounds.height))
+    {
+      DALI_LOG_RELEASE_INFO("[ImageTracker] v=1 event=layout key=%016llx size=%.0fx%.0f\n",
+                            ImageTracker::Key(mImageUrl.GetUrl()), bounds.width, bounds.height);
+    }
+  }
   if(mImpl->mRenderer && mImpl->mTransformMapChanged)
   {
     mImpl->SetTransformUniforms(mImpl->mRenderer);

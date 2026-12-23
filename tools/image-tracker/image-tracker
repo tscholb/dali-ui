@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Image Tracker — local DALi diagnostics, no network downloads."""
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from assets import Catalog
+from dalitrace import capture, choose, devices, parse, Process, key
+
+
+def demo():
+    """Entirely synthetic events. No device or sample media required."""
+    from PIL import Image as Pillow
+    from io import BytesIO
+    catalog = Catalog(True, None)
+    proc = Process("4102")
+    entries = [
+        ("spotlight.png", "local", (960, 540), (480, 270), 3, 1),
+        ("carousel.webp", "server", (800, 450), (400, 225), 6, 2),
+        ("profile.png", "local", (256, 256), (80, 80), 2, 1),
+        ("collections.jpg", "server", (640, 360), (640, 360), 4, 1),
+        ("gradient.png", "buffer", (640, 180), (640, 180), 1, 0),
+        ("icon.png", "local", (120, 120), (96, 96), 5, 4),
+    ]
+    for i, (name, origin, dimensions, layout, requests, hits) in enumerate(entries):
+        url = {"server": "https://example.invalid/", "local": "/demo/", "buffer": "enbuf://"}[origin] + name
+        token = key(url)
+        w, h = dimensions
+        img = Pillow.linear_gradient("L").resize(dimensions).convert("RGB" if i == 3 else "RGBA")
+        buf = BytesIO()
+        img.save(buf, {"jpg": "JPEG", "png": "PNG", "webp": "WEBP"}[name.rsplit(".", 1)[1]])
+        catalog.add(url, buf.getvalue(), origin)
+        if origin == "local":
+            catalog.paths.add(token)
+        base = f"[ImageTracker] v=1 key={token} id={i} source={origin} name={name} "
+        for j in range(requests):
+            proc.feed(base + f"event=request size={w}x{h} cached={int(j >= requests-hits)} forced=0")
+            if j < requests-hits:
+                if j:
+                    proc.feed(base + "event=evict")
+                proc.feed(base + f"event=upload size={w}x{h} format={10 if i == 3 else 13} planes=1 bytes={w*h*(3 if i == 3 else 4)}")
+        proc.feed(base + "event=layout size=%dx%d" % layout)
+    catalog.file("/demo/archive/unused.png", "archive/unused.png", 4321, "PNG")
+    catalog.scanned += 3
+    return catalog, {proc.pid: proc}
+
+
+def lines(files):
+    for path in files:
+        if path == "-":
+            yield from sys.stdin
+        else:
+            with open(path, errors="replace", encoding="utf-8") as stream:
+                yield from stream
+
+
+def collect(args):
+    if args.command == "demo":
+        return demo()
+    if args.command == "capture" or args.device_dir:
+        serial = choose(args.sdb, args.serial)
+    if args.command == "capture":
+        procs = parse(capture(args.sdb, serial, args.seconds), args.pid)
+    elif getattr(args, "log", None):
+        procs = parse(lines(args.log), args.pid)
+    else:
+        procs = {}
+    catalog = Catalog(args.compare, args.quality)
+    if args.command == "capture" or getattr(args, "log", None):
+        if not any(p.tracked or p.adaptor or p.snapshots or p.debug for p in procs.values()):
+            if not (args.images or args.map or args.device_dir or args.har):
+                raise ValueError("이미지 기록이 없습니다. PID 및 DALI_IMAGE_TRACKER=1 설정을 확인하세요.")
+            catalog.skipped["no_image_log"] += 1
+    for proc in procs.values():
+        catalog.expected.update(proc.tracked)
+        catalog.expected.update(proc.adaptor)
+        catalog.expected.update(proc.debug)
+        catalog.expected.update(proc.aliases)
+        catalog.expected.update(k for k, v in proc.profile.items() if not v.partial)
+        catalog.reused_paths.update(proc.reused_paths)
+    for folder in args.device_dir:
+        catalog.device(args.sdb, serial, folder)
+    for entry in args.map:
+        prefix, sep, local = entry.partition("=")
+        if not prefix or not sep or not local:
+            raise ValueError("--map DEVICE_DIR=LOCAL_DIR 형식으로 입력하세요.")
+        catalog.directory(local, prefix)
+    for folder in args.images:
+        catalog.directory(folder)
+    for path in args.har:
+        catalog.har(path)
+    return catalog, procs
+
+
+def export(data, out):
+    if out:
+        folder = Path(out).resolve()
+        folder.mkdir(parents=True, mode=0o700, exist_ok=False)
+    else:
+        folder = Path(tempfile.mkdtemp(prefix="image-tracker-"))
+    encoded = json.dumps(data, ensure_ascii=False, allow_nan=False)
+    template = Path(__file__).with_name("report.html").read_text(encoding="utf-8")
+    html = template.replace("__TRACKER_DATA__", encoded.replace("<", r"\u003c").replace("&", r"\u0026"))
+    (folder / "report.html").write_text(html, encoding="utf-8")
+    (folder / "report.json").write_text(encoded + "\n", encoding="utf-8")
+    with (folder / "images.csv").open("w", encoding="utf-8-sig", newline="") as dst:
+        cols = list(dict.fromkeys(col for row in data["rows"] for col in row))
+        writer = csv.DictWriter(dst, cols)
+        writer.writeheader()
+        for row in data["rows"]:
+            writer.writerow({k: csv_cell(v) for k, v in row.items()})
+    return folder
+
+
+def csv_cell(v):
+    if isinstance(v, (list, tuple, dict)):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@")) and v != "-":
+        return "'" + v
+    return v
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description="Image Tracker · DALi 이미지 사용 및 경량화 분석")
+    cmds = parser.add_subparsers(dest="command", required=True)
+    for command, desc in [("devices", "SDB 기기 목록"), ("capture", "기기 로그 수집 및 분석"),
+                          ("inventory", "기기 앱 폴더의 이미지 후보와 형식·크기 확인"),
+                          ("analyze", "로컬 로그·파일·HAR 분석"), ("demo", "합성 예제 보고서")]:
+        p = cmds.add_parser(command, help=desc, description=desc)
+        if command != "demo":
+            p.add_argument("--sdb", default="sdb", help="SDB 실행 파일")
+        if command == "devices":
+            continue
+        p.add_argument("-o", "--out", help="새 결과 폴더 (기본값은 임시 폴더)")
+        if command == "demo":
+            p.set_defaults(scale=1.0, astc=8)
+            continue
+        if command == "capture":
+            p.add_argument("--seconds", type=float, default=30, help="수집 시간 (초)")
+        p.add_argument("--serial", help="기기 시리얼")
+        p.add_argument("--device-dir", action="append", default=[], required=command == "inventory",
+                       help="기기 앱의 이미지·캐시 폴더 · 기기 내 헤더 판독 후 메타데이터만 조회")
+        if command == "analyze":
+            p.add_argument("--log", action="append", help="동일 세션의 로그, 반복 가능. 표준 입력은 -")
+        if command != "inventory":
+            p.add_argument("--pid", type=int, help="dlog PID 필터")
+        p.add_argument("--images", "--cache-dir", action="append", default=[], metavar="DIR", help="PC 이미지 디렉터리")
+        p.add_argument("--map", action="append", default=[], metavar="DEVICE_DIR=LOCAL_DIR",
+                       help="기기 경로에 대응하는 PC 리소스 폴더")
+        p.add_argument("--har", action="append", default=[], help="로컬 HAR 파일")
+        p.add_argument("--compare", action="store_true", help="메모리에서 무손실 WebP 비교")
+        p.add_argument("--quality", type=int, metavar="1..100", help="손실 WebP 품질 및 PSNR 비교 추가")
+        p.add_argument("--astc", type=int, choices=(4, 6, 8), help="로컬 이미지 ASTC 블록 크기 가정")
+        p.add_argument("--scale", type=float, help="레이아웃 한 단위당 픽셀 수를 지정해 축소 후보 계산")
+    args = parser.parse_args()
+    if args.command == "devices":
+        found = devices(args.sdb)
+        print("\n".join(found) if found else "연결된 SDB 기기가 없습니다.")
+        return
+    if args.command == "capture" and not 0 < args.seconds <= 86400:
+        parser.error("--seconds 범위는 0 초과 86400 이하입니다.")
+    if args.scale is not None and not 0 < args.scale <= 100:
+        parser.error("--scale은 0 초과 100 이하입니다.")
+    if getattr(args, "quality", None) is not None and not 1 <= args.quality <= 100:
+        parser.error("--quality 범위는 1~100입니다.")
+    if args.out and Path(args.out).exists():
+        parser.error("결과 폴더가 이미 있습니다. 새 경로를 지정하세요.")
+    catalog, procs = collect(args)
+    rows, stats = [], []
+    for p in procs.values():
+        rows.extend(p.finish())
+        if p.tracked or p.adaptor or p.snapshots or p.debug or p.errors:
+            stats.append(dict(pid=p.pid, events=p.events, errors=p.errors, unmatched=p.unmatched,
+                              snapshots=p.snapshots, cache_peak=p.peak, cache_end=p.live, ui=bool(p.tracked)))
+    rows = catalog.combine(rows, args.astc, args.scale)
+    if not rows:
+        raise ValueError("분석 가능한 이미지가 없습니다. --log, --images, --map, --har를 확인하세요.")
+    info = dict(schema=2, scanned=catalog.scanned, file_count=len(catalog.paths), mode=args.command, scale=args.scale, astc=args.astc,
+                processes=stats, skipped=catalog.skipped, rows=rows)
+    dest = export(info, args.out)
+    print(f"Image Tracker · 탐색 {catalog.scanned}개 · 이미지 후보 {len(catalog.paths)}개")
+    if catalog.skipped["no_image_log"]:
+        print("이미지 로그가 없습니다. PID와 앱의 DALI_IMAGE_TRACKER=1 설정을 확인하세요.", file=sys.stderr)
+    if catalog.skipped["device_header_unavailable"]:
+        print("기기 헤더 판독 불가 · 확장자와 로그로만 파일을 분류했습니다.", file=sys.stderr)
+    print(" · ".join(f"{status} {sum(r['status'] == status for r in rows)}행"
+                     for status in ("matched", "log_only", "untracked")))
+    print(dest / "report.html")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        sys.exit(f"Image Tracker · {exc}")

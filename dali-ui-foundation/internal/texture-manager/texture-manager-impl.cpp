@@ -23,6 +23,7 @@
 #include <dali/devel-api/adaptor-framework/pixel-buffer-operations-devel.h>
 #include <dali/integration-api/adaptor-framework/adaptor.h>
 #include <dali/integration-api/debug.h>
+#include <dali/integration-api/pixel-data-integ.h>
 #include <dali/integration-api/string-utils.h>
 #include <dali/integration-api/texture-integ.h>
 #include <dali/integration-api/trace.h>
@@ -30,6 +31,7 @@
 #include <algorithm>
 
 // INTERNAL HEADERS
+#include <dali-ui-foundation/internal/image-tracker.h>
 #include <dali-ui-foundation/internal/texture-manager/texture-async-loading-helper.h>
 #include <dali-ui-foundation/internal/texture-manager/texture-cache-manager.h>
 #include <dali-ui-foundation/internal/visuals/rendering-addon.h>
@@ -475,7 +477,8 @@ void TextureManager::RequestLoadInternal(
 
   textureId = INVALID_TEXTURE_ID;
   // Check if the requested Texture exists in the cache.
-  if(cacheIndex != INVALID_CACHE_INDEX)
+  const bool foundEntry = cacheIndex != INVALID_CACHE_INDEX;
+  if(foundEntry)
   {
     if(TextureManager::ReloadPolicy::CACHED == reloadPolicy || INVALID_TEXTURE_ID == previousTextureId)
     {
@@ -514,6 +517,13 @@ void TextureManager::RequestLoadInternal(
   }
 
   // The below code path is common whether we are using the cache or not.
+  if(DALI_UNLIKELY(ImageTracker::Enabled()))
+  {
+    DALI_LOG_RELEASE_INFO("[ImageTracker] v=1 event=request key=%016llx source=%s id=%d size=%ux%u cached=%d forced=%d name=%s\n",
+                          ImageTracker::Key(url.GetUrl()), ImageTracker::Source(url), textureId,
+                          unsigned(desiredSize.GetWidth()), unsigned(desiredSize.GetHeight()), int(foundEntry),
+                          int(reloadPolicy == TextureManager::ReloadPolicy::FORCED), ImageTracker::Label(url).c_str());
+  }
   // The textureInfoIndex now refers to either a pre-existing cached TextureInfo,
   // or a new TextureInfo just created.
   TextureInfo& textureInfo(mTextureCacheManager[cacheIndex]);
@@ -1368,12 +1378,21 @@ void TextureManager::UploadTextures(std::vector<PixelBuffer>&    pixelBuffers,
 
     // Remove previous textures and insert new textures
     textureInfo.textures.clear();
+    const bool         tracking = ImageTracker::Enabled();
+    unsigned long long payload  = 0;
+    bool               accepted = true;
 
     for(auto&& pixelBuffer : pixelBuffers)
     {
       Texture   texture   = Texture::New(Dali::TextureType::TEXTURE_2D, pixelBuffer.GetPixelFormat(),
                                          pixelBuffer.GetWidth(), pixelBuffer.GetHeight());
       PixelData pixelData = PixelBuffer::Convert(pixelBuffer);
+      if(DALI_UNLIKELY(tracking))
+      {
+        const auto format = texture.GetPixelFormat();
+        payload += Pixel::IsCompressed(format) ? Dali::Integration::GetPixelDataBuffer(pixelData).bufferSize
+                                               : uint64_t(texture.GetWidth()) * texture.GetHeight() * Pixel::GetBytesPerPixel(format);
+      }
       if(DALI_UNLIKELY(Dali::Integration::IsGpuMemoryProfileEnabled()))
       {
         std::string stdUrl = textureInfo.url.GetUrl();
@@ -1381,13 +1400,21 @@ void TextureManager::UploadTextures(std::vector<PixelBuffer>&    pixelBuffers,
         {
           stdUrl += std::string("(") + ("YUVA"[textureInfo.textures.size()]) + ")";
         }
-        Dali::Integration::TextureUploadWithContent(texture, pixelData, ToDaliString(std::move(stdUrl)), (textureInfo.loadState == TextureManager::LoadState::MASK_APPLIED) ? Dali::Integration::TextureContextTypeHint::CPU_MASKED_IMAGE : Dali::Integration::TextureContextTypeHint::STANDARD_IMAGE);
+        accepted &= Dali::Integration::TextureUploadWithContent(texture, pixelData, ToDaliString(std::move(stdUrl)), (textureInfo.loadState == TextureManager::LoadState::MASK_APPLIED) ? Dali::Integration::TextureContextTypeHint::CPU_MASKED_IMAGE : Dali::Integration::TextureContextTypeHint::STANDARD_IMAGE);
       }
       else
       {
-        texture.Upload(pixelData);
+        accepted &= texture.Upload(pixelData);
       }
       textureInfo.textures.push_back(texture);
+    }
+    if(DALI_UNLIKELY(tracking))
+    {
+      auto& texture = textureInfo.textures.front();
+      DALI_LOG_RELEASE_INFO("[ImageTracker] v=1 event=%s key=%016llx source=%s id=%d size=%ux%u format=%d planes=%u bytes=%llu name=%s\n",
+                            accepted ? "upload" : "rejected", ImageTracker::Key(textureInfo.url.GetUrl()), ImageTracker::Source(textureInfo.url), textureInfo.textureId,
+                            texture.GetWidth(), texture.GetHeight(), int(texture.GetPixelFormat()), unsigned(textureInfo.textures.size()),
+                            payload, ImageTracker::Label(textureInfo.url).c_str());
     }
   }
 
